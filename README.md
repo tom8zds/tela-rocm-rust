@@ -1,5 +1,7 @@
 # tela-rocm-rust
 
+[English](README.md) | [简体中文](README.zh-CN.md)
+
 A from-scratch **Rust + HIP** inference pipeline for MiniMax‑H3 images and video with generated stereo audio, targeting
 **Radeon RX 7900 GRE (gfx1100) on Windows / ROCm 10.2**.
 
