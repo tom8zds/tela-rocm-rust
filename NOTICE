@@ -1,0 +1,31 @@
+tela-rocm-rust
+Copyright (c) 2026 tela-rocm-rust contributors
+
+This repository is distributed under the Sfumato Source-Available Community
+License Version 1.0 (see LICENSE). This is a source-available license, not an
+OSI-approved open-source license. Section 2 grants a free community license to
+qualifying individuals, academic/non-profit institutions and small legal
+entities; section 3 requires a separate paid commercial license for legal
+entities meeting or exceeding the Revenue or Funding Threshold (USD $1,000,000
+annual gross revenue or total cumulative external funding).
+
+This repository is a ROCm/HIP re-implementation in Rust of the model math and
+CLI/protocol semantics of sfumato-ai/tela (C++20/CUDA). It is not a fork of the
+upstream source. Modifications relative to the upstream are recorded in
+MODIFICATIONS.md as required by section 4(b), and downstream redistribution
+remains subject to the same license.
+
+This distribution includes software developed by Comfy Org as part of
+Comfy Kitchen v0.2.41 (Apache-2.0), located under
+tela-hip/csrc/comfy_kitchen/. Its upstream LICENSE and NOTICE files are
+retained there. Portions of those HIP attention kernels are derived from
+SageAttention (Apache-2.0), as described in the upstream NOTICE.
+
+See THIRD_PARTY_NOTICES.md for the Rust dependency inventory, native source
+provenance, fixture provenance and distribution exclusions.
+
+Model weights (including MiniMax-H3, Qwen text encoders and tokenizers, VAE,
+LoRA and upscaler checkpoints) are not included in this repository and remain
+subject to their respective original licenses. The upstream reference
+implementation under reference/ is kept for internal development only and is
+not part of the public distribution.

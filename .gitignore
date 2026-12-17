@@ -1,0 +1,59 @@
+# ROCm SDK bundle (22 GB) is fetched locally, not vendored.
+/rocm/
+
+# Build output
+target/
+**/target/
+
+# Build products
+*.exe
+*.obj
+*.pdb
+*.lib
+*.dll
+
+# Internal orchestration and local tooling state (never commit)
+.ceo/
+.scratch/
+.claude/
+.bash-out.txt
+
+# Python bytecode
+__pycache__/
+*.pyc
+
+# Local logs, databases and credentials
+*.log
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.sqlite-*
+.env
+.env.*
+*.pem
+*.key
+
+# Generated images / latents / model weights
+# (tracked test fixtures under reference/fixtures are added explicitly)
+*.png
+!docs/**/*.png
+*.bin
+*.safetensors.tmp
+*.safetensors.bin
+
+# Generated media
+*.mp4
+*.mov
+*.wav
+*.webm
+
+# Local tooling state
+.cargo/
+rocprof*
+
+# Local TPES artifacts (including private args, prompts, raw logs and telemetry)
+/benchmarks/results/
+/benchmarks/fixtures/
+/benchmarks/*.local.json

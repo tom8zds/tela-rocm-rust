@@ -1,0 +1,20 @@
+﻿[package]
+name = "tela-core"
+version = "0.1.0"
+edition = "2021"
+description = "M0 skeleton of the tela -> Rust port: ConvRot INT8 weight handling and reference linear layers"
+
+[dependencies]
+memmap2 = "0.9.12"
+png = "0.18.1"
+serde_json = "1"
+rand_chacha = "0.3.1"
+rand_distr = { version = "0.4.3", default-features = false }
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "render-preview"
+path = "src/bin/render_preview.rs"
+

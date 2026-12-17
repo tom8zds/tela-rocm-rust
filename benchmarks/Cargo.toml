@@ -1,0 +1,17 @@
+[package]
+name = "tpes"
+version = "0.2.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "tpes"
+path = "runners/main.rs"
+
+[dependencies]
+serde_json = "1"
+png = "0.17"
+sha2 = "0.10"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Performance", "Win32_System_Threading", "Win32_System_ProcessStatus"] }

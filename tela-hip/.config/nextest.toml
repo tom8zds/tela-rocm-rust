@@ -1,0 +1,5 @@
+# GPU tests share one device; run them one process at a time. Tests that need the GPU are
+# opt-in via TELA_GPU=1 and skip otherwise, so the default run is safe on a busy machine.
+[profile.default]
+test-threads = 1
+failure-output = "immediate-final"

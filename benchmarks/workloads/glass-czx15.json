@@ -1,0 +1,35 @@
+{
+  "common": {
+    "video_submode": "standard",
+    "checkpoint": "minimax-h3-fl2va-int4.safetensors",
+    "lora": "none",
+    "sampler": "euler",
+    "steps": 0,
+    "knots": "1,0.99,0.975,0.95,0.915,0.87,0.81,0.735,0.645,0.545,0.435,0.325,0.22,0.13,0.055,0",
+    "shift": "12/3",
+    "step_cache": "off",
+    "cfg": 1,
+    "seed": 435040828,
+    "aspect": "16:9",
+    "mp": "0.98",
+    "seconds": 5,
+    "audio_mode": "generate",
+    "crf": 16,
+    "pix_fmt": "yuv420p",
+    "window_mode": "off",
+    "upscaler": "off",
+    "keep_raw_prompt": true,
+    "batch_count": 1
+  },
+  "rocm": {
+    "latent_upscaler": "off",
+    "rocm_video_preset": "czx15-fast",
+    "spark_mode": "off"
+  },
+  "cuda": {
+    "spark_mode": "on",
+    "spark_tau": 1.3,
+    "spark_warmup": 0.2,
+    "spark_min_rows": 12288
+  }
+}

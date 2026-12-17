@@ -1,0 +1,82 @@
+﻿[package]
+name = "tela-hip"
+version = "0.1.0"
+edition = "2021"
+description = "GPU (HIP) side of the tela -> Rust port, built on tela-core"
+build = "build.rs"
+
+[dependencies]
+bytemuck = "1.25"
+png = "0.17"
+sha2 = "0.10"
+serde_json = "1"
+axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio", "multipart"] }
+tokio = { version = "1", features = ["rt", "sync", "net", "signal", "time"] }
+base64 = "0.22"
+getrandom = "0.3"
+image = { version = "=0.25.8", default-features = false, features = ["png", "jpeg", "webp"] }
+crossterm = { version = "0.28.1", default-features = false, features = ["windows"] }
+tela-core = { path = "../tela-core" }
+
+[[bin]]
+name = "convrot-gpu-check"
+path = "src/bin/convrot_gpu_check.rs"
+
+[[bin]]
+name = "convrot-gpu-wmma"
+path = "src/bin/convrot_gpu_wmma.rs"
+
+[[bin]]
+name = "vram-plan"
+path = "src/bin/vram_plan.rs"
+
+[[bin]]
+name = "gemm-bench"
+path = "src/bin/gemm_bench.rs"
+
+[[bin]]
+name = "render-preview-gpu"
+path = "src/bin/render_preview_gpu.rs"
+
+[[bin]]
+name = "block-ops-check"
+path = "src/bin/block_ops_check.rs"
+
+[[bin]]
+name = "dev-block-bench"
+path = "src/bin/dev_block_bench.rs"
+
+[[bin]]
+name = "bw-test"
+path = "src/bin/bw_test.rs"
+
+[[bin]]
+name = "block-diag"
+path = "src/bin/block_diag.rs"
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "tela-image"
+path = "src/bin/tela_image.rs"
+
+
+
+
+
+[[bin]]
+name = "vae-gpu-check"
+path = "src/bin/vae_gpu_check.rs"
+
+[[bin]]
+name = "vae-decode"
+path = "src/bin/vae_decode.rs"
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_SystemInformation", "Win32_Storage_FileSystem"] }
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"

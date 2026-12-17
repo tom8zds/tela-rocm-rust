@@ -1,0 +1,145 @@
+{
+  "blocks_per_step": 50,
+  "config": {
+    "arch": "gfx1100",
+    "attention": "ck-int8-tiled",
+    "cfg": 1,
+    "ck_packing": "kv",
+    "dit": "viggle-remake-swap-int4",
+    "forced_audio": true,
+    "knots": [
+      1.0,
+      0.9904760122299194,
+      0.9652429819107056,
+      0.9230769872665405,
+      0.800000011920929,
+      0.6315789818763733,
+      0.0
+    ],
+    "layout": {
+      "audio_samples": 52000,
+      "audio_ticks": 65,
+      "encoder_steps": 67,
+      "fps": 24,
+      "frames": 39,
+      "guide_rows": 11316,
+      "guide_size": [
+        736,
+        1312
+      ],
+      "joint_rows": 23525,
+      "sampling_frames": 39,
+      "sheet_rows": [
+        713
+      ],
+      "target_rows": 11446,
+      "target_size": [
+        736,
+        1312
+      ],
+      "text_rows": 50
+    },
+    "memory": {
+      "auto_chunk": true,
+      "first_payload_bytes": 10261017600,
+      "free_bytes": 16992174080,
+      "keep": 50,
+      "policy": "swap_compact",
+      "reload_payload_bytes_per_step": 0,
+      "reserve_bytes": 3758096384,
+      "scratch_bytes": 1355300864,
+      "slot_bytes": 205520896,
+      "tile_rows": 4096,
+      "working_bytes": 2181672960
+    },
+    "reuse_v": true,
+    "sampler": "euler",
+    "seed": 12345,
+    "text_encoder": "qwen-int8",
+    "video_gemm": "Rank4x4",
+    "video_rope": "wave"
+  },
+  "evaluations": 2,
+  "full_evaluations": 6,
+  "init_host_us": 2000000,
+  "prefix_wall_us": 283000000,
+  "stage": "timing",
+  "steps": [
+    {
+      "blocks": 50,
+      "forward_host_us": 1000000,
+      "hip_sample": {
+        "attention_ms": [
+          600.0,
+          500.0,
+          400.0
+        ],
+        "base_ms": [
+          1000.0,
+          900.0,
+          800.0
+        ],
+        "layer_ms": [
+          2100.0,
+          2000.0,
+          1900.0
+        ],
+        "layers": [
+          0,
+          24,
+          49
+        ],
+        "step": 1
+      },
+      "hits": 0,
+      "load_host_us": 5000000,
+      "loads": 50,
+      "reloads": 0,
+      "step": 1,
+      "vram_after": {
+        "free_bytes": 3145728000,
+        "total_bytes": 17179869184
+      },
+      "wall_us": 150000000
+    },
+    {
+      "blocks": 50,
+      "forward_host_us": 1000000,
+      "hip_sample": {
+        "attention_ms": [
+          600.0,
+          500.0,
+          400.0
+        ],
+        "base_ms": [
+          1000.0,
+          900.0,
+          800.0
+        ],
+        "layer_ms": [
+          2100.0,
+          2000.0,
+          1900.0
+        ],
+        "layers": [
+          0,
+          24,
+          49
+        ],
+        "step": 2
+      },
+      "hits": 50,
+      "load_host_us": null,
+      "loads": 0,
+      "reloads": 0,
+      "step": 2,
+      "vram_after": {
+        "free_bytes": 3145728000,
+        "total_bytes": 17179869184
+      },
+      "wall_us": 130000000
+    }
+  ],
+  "type": "remake-swap-timing-v1",
+  "video_render": false
+}
