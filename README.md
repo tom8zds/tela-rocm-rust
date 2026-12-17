@@ -52,6 +52,42 @@ distributions** and is not relicensed by this project.
 See the [engine architecture](docs/引擎架构与验证.md), [generation checklist](docs/生成适配清单.md) and [Windows measurements](docs/ROCm10-DiT验证.md).
 The [AMD Studio fork](https://github.com/tom8zds/Tela-H3-Studio/tree/feat/rocm-engine) now reuses one local Rust worker across image tasks. With a 2 GiB host cache, subsequent 512² renders of the same prompt took 6.58–6.65 s through Studio, including all six Euler steps. The initial request took 50.73 s.
 
+## Known verification results
+
+The following results were observed on the target Windows 11 / Radeon RX 7900 GRE
+16 GB (gfx1100) / ROCm 10.2 machine with the official checkpoints. Video and
+upscale entries are functional acceptance runs at small sizes and low step
+counts (typically 22 frames, 2 Euler steps, seed 12345), not quality or
+throughput benchmarks; `--size` and frame counts are listed where relevant.
+Unlisted routes have offline CPU/host tests only, and `doctor --json` continues
+to report `device_validated: false` for routes whose broader GPU/model
+acceptance is still pending.
+
+| Feature | Test configuration | Observed result |
+|---|---|---|
+| Image render (baseline) | 512², 6 Euler steps, cold start | 45.59 s total, 4.51 s sampling |
+| SeedVR2 3B video latent refine | LMS split, 24 frames | 57.2 s |
+| SeedVR2 3B still image | 128×128 → 256×256 PNG | 4.37 s / 4.6 s (CLI / Studio) |
+| RelayVSR still image (CLI) | 128×128 → 256×256 PNG | 8.20 s |
+| RelayVSR still image (Studio) | 256×256 PNG | 4.4 s |
+| Chained upscale after video generation | RelayVSR / SeedVR2 3B, 64→128, 22 frames, original audio | 55.0 s / 39.8 s |
+| Chained upscale (Studio) | 512×512, 22 frames | 69.7 s |
+| FaceFix video inpaint | 128×128, 22 frames, crop 32,32, 64×64 render → 512×512 | 44.3 s |
+| FaceFix video inpaint (Studio) | 256×256, 22 frames, crop 48,48, 160×160 render → 512×512 | 44.6 s |
+| RefMod build (`tela refmod`) | 256×256 PNG reference, `f32` | 2.0 s; 25,000 B, format v4, tokens=64 |
+| RefMod render (`--refmod` with FL2VA + first frame) | 256×256, 22 frames, 2 steps, seed 12345 | 52.8 s CLI / 46.0 s Studio; outputs byte-identical |
+
+Offline host checks run on Linux with gfx1100 cross-build settings:
+
+| Check | Result |
+|---|---|
+| `cargo test --offline --locked -p tela-core --lib` | passed |
+| `cargo test --offline --locked --lib` (`tela-hip`) | 170 passed, 112 ignored |
+| `cargo test --offline --locked --bin tela-image -- studio` | 36 passed |
+| `cargo test --offline --locked --bin tela-image -- refmod` | 17 passed (with `ffmpeg`/`ffprobe` on `PATH`) |
+| `cargo build --offline --locked --bin tela --bin tela-image` | rc=0 |
+| Studio ROCm Python tests / Node UI+i18n tests | all passed |
+
 ## FL2VA and Ref2VA video
 
 Build `tela` in `tela-hip`. Set `TELA_MODELS` to the existing model root and
