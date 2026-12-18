@@ -9,7 +9,8 @@ const HELP: &str = "tela render --models DIR --checkpoint FILE --image-vae FILE 
   --ref-sizing auto|legacy|area   (auto: Windows gfx1100 single-reference posters use area; --ref-edge overrides auto)
   --canvas FILE [--mask FILE[:invert][:grow=N][:feather=N]] --denoise 0.75 --diff-diffusion auto
   --device N --ram-budget auto|8gb --vram-budget auto|12gb --quant dit=w4a8 --quant text=int8
-  [--quant attn=auto|bf16|bf16-wmma|bf16-compensated|int8]  (image default bf16-wmma on Windows gfx1100, bf16 elsewhere)
+  [--quant attn=auto|bf16|bf16-wmma|bf16-compensated|int8|ck-rdna2]  (image default bf16-wmma on Windows gfx1100, bf16 elsewhere)
+  --quant attn=ck-rdna2 is experimental, Linux gfx1030 H3 text-to-image only (also native and --session).
   tela render --models DIR --checkpoint VIDEO_INT4 --text-encoder INT8 --video-vae FILE
   --prompt TEXT|@FILE --size 256x256 --frames 24 --steps 25 --sampler euler --shift 6/3
   Video 1280x720 and 720x1280 use a centered crop from 1280x736 and 736x1280.
@@ -25,7 +26,7 @@ const HELP: &str = "tela render --models DIR --checkpoint FILE --image-vae FILE 
   Use --steps 6 or --knots 1,0.972973,0.923077,0.8,0.571429,0.333333,0 for Pika, never both.
   [--step-cache off|tea|taylor] [--step-cache-thresh 0.22] [--step-cache-alpha -0.15] (approximate, default off)
   gfx1100 opt-in: TELA_VIDEO_VAE_ATTN=ck-int8, TELA_VIDEO_LORA_GEMM=wmma-bf16 (approximate DiT only)
-  ck-* are experimental gfx1100 video modes. Both ck-sol variants use approximate block routing.
+  ck-int8* and ck-sol* are experimental gfx1100 video modes. Both ck-sol variants use approximate block routing.
   --cfg 1 [--prompt-neg TEXT] [--preview on|off|auto|ansi|ascii] --audio generate|none [--audio-vae FILE] [--ffmpeg FILE] -o FILE.mp4
   tela render --dub VIDEO --prompt TEXT|@FILE --audio generate [--size WxH] [--video-vae FILE] [--audio-vae FILE]
   --dub generates a new soundtrack and copies the source H.264/HEVC MP4/MOV video stream losslessly (-c:v copy).
@@ -1035,12 +1036,22 @@ fn doctor(args: &[String]) -> Result<()> {
         device_arch,
         &|key| std::env::var_os(key).map(PathBuf::from),
     );
+    #[cfg(tela_gfx1030)]
+    super::check_image_flags(|key| std::env::var(key).as_deref() == Ok("1"))?;
+    let image_attention = super::request::image_attention_modes(
+        env!("TELA_COMPILED_ARCH"),
+        device_arch,
+        cfg!(target_os = "linux"),
+    );
+    let image_default = tela_hip::dev_block::DitKernels::for_image()
+        .attention
+        .name();
     let video_attention: &[&str] = if env!("TELA_COMPILED_ARCH") == "gfx1100" {
         &["bf16", "bf16-wmma"]
     } else {
         &["bf16"]
     };
-    let mut caps = json!({"studio_session":1,"image":true,"image_edit":true,"image_attention_default":tela_hip::dev_block::DitKernels::for_image().attention.name(),"image_max_edit_patches":super::image_check::MAX_PATCHES,"image_canvas_max_side":super::image_check::MAX_SIDE,"image_chunking":true,"image_ref_sizing":["auto","legacy","area"],"image_ref_area_min_patches":automatic_area_target().then_some(AREA_MIN_PATCHES),"video":true,"text_to_video":true,"video_audio":true,
+    let mut caps = json!({"studio_session":1,"image":true,"image_edit":true,"image_attention":image_attention,"image_attention_default":image_attention.contains(&image_default).then_some(image_default),"image_max_edit_patches":super::image_check::MAX_PATCHES,"image_canvas_max_side":super::image_check::MAX_SIDE,"image_chunking":true,"image_ref_sizing":["auto","legacy","area"],"image_ref_area_min_patches":automatic_area_target().then_some(AREA_MIN_PATCHES),"video":true,"text_to_video":true,"video_audio":true,
         "video_attention_default":super::video::default_attention().name(),
         "video_attention":video_attention,"video_czx15":true,
         "video_lightx2v_fl2va_8step":env!("TELA_COMPILED_ARCH")=="gfx1100",
@@ -1228,21 +1239,13 @@ fn translate_for_target(args: &[String], target: bool) -> Result<StudioImage> {
                     image.solver = v.clone();
                 }
             }
-            "--quant" if v.starts_with("attn=") && v != "attn=auto" => {
-                let mode = v[5..].parse::<tela_hip::dev_block::Attention>()?;
-                if mode != tela_hip::dev_block::Attention::Bf16
-                    && env!("TELA_COMPILED_ARCH") != "gfx1100"
-                {
-                    return Err("experimental image attention needs a gfx1100 build".into());
-                }
-                if image.attention.replace(mode).is_some_and(|old| old != mode) {
-                    return Err("conflicting image attention settings".into());
-                }
+            "--quant" if v.starts_with("attn=") => {
+                super::request::set_attention(&mut image.attention, &v[5..])?;
             }
             "--quant"
                 if matches!(
                     v.as_str(),
-                    "dit=w4a8" | "dit=int8" | "dit=auto" | "text=int8" | "text=auto" | "attn=auto"
+                    "dit=w4a8" | "dit=int8" | "dit=auto" | "text=int8" | "text=auto"
                 ) || v.starts_with("vae-video-") =>
             {
                 ()
@@ -1596,6 +1599,35 @@ mod tests {
 
     fn args(line: &str) -> Vec<String> {
         line.split_whitespace().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn rdna2_image_cli_is_explicit_and_text_only() {
+        let cmd = "tela render --prompt hi --quant attn=ck-rdna2";
+        let job = parse(cmd);
+        if cfg!(all(tela_gfx1030, target_os = "linux")) {
+            assert_eq!(
+                job.unwrap()
+                    .request
+                    .validate()
+                    .unwrap()
+                    .image
+                    .attention
+                    .unwrap()
+                    .name(),
+                "ck-rdna2"
+            );
+            assert!(parse(&format!("{cmd} --ref x"))
+                .unwrap()
+                .request
+                .validate()
+                .is_err());
+        } else {
+            assert!(job.is_err());
+        }
+        assert!(parse(&format!("{cmd} --quant attn=bf16")).is_err());
+        assert!(parse("tela render --prompt hi --quant attn=ck-sol").is_err());
+        assert!(HELP.contains("--quant attn=ck-rdna2"));
     }
 
     #[test]

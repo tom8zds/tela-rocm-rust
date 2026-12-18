@@ -143,10 +143,11 @@ fn report(args: &[String]) -> Result<Value> {
         .map(|v| v.parse())
         .transpose()?
         .unwrap_or_else(|| tela_hip::dev_block::DitKernels::for_image().attention);
-    let base = plan(w, h, condition, references, canvas)?;
+    super::request::check_attention(attention, references > 0 || canvas)?;
+    let base = plan(w, h, condition, references, canvas)?.with_attention(attention, false);
     let reused = base.with_attention(attention, true);
     let p = base.for_attention(attention);
-    let full = ImagePlan::new(p.rows(), p.compact())?;
+    let full = ImagePlan::new(p.rows(), p.compact())?.with_attention(attention, false);
     let mode = SweepMode::resolve()?;
     let candidate = mode.candidate(
         condition + references,
@@ -220,6 +221,27 @@ pub(super) fn run(args: &[String]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rdna2_planning_validates_architecture_and_layout() {
+        let report_for = |suffix: &str| {
+            let args = format!("tela image-check --size 576x1024 --attention ck-rdna2 {suffix}");
+            report(
+                &args
+                    .split_whitespace()
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>(),
+            )
+        };
+        assert!(report_for("--canvas on").is_err());
+        assert!(report_for("--reference-rows 1").is_err());
+        if cfg!(all(tela_gfx1030, target_os = "linux")) {
+            let v = report_for("").unwrap();
+            assert_eq!(v["attention"], "ck-rdna2");
+            assert_eq!(v["scratch_bytes"], v["separate_scratch_bytes"]);
+        } else {
+            assert!(report_for("").is_err());
+        }
+    }
     #[test]
     fn studio_high_res_reference_and_canvas_limits() {
         for (w, h) in [

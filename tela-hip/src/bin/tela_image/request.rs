@@ -95,6 +95,66 @@ impl Default for Options {
     }
 }
 
+pub(super) fn image_attention_modes(
+    build: &str,
+    device: &str,
+    linux: bool,
+) -> &'static [&'static str] {
+    match (build, device) {
+        ("gfx1030", "gfx1030") if linux => &["bf16", "ck-rdna2"],
+        ("gfx1030", "gfx1030") => &["bf16"],
+        ("gfx1100", "gfx1100") => &["bf16", "bf16-wmma", "bf16-compensated", "int8"],
+        _ => &[],
+    }
+}
+
+pub(super) fn check_attention(mode: Attention, editing: bool) -> Result<()> {
+    let arch = env!("TELA_COMPILED_ARCH");
+    if mode == Attention::KitchenRdna2 && editing {
+        return Err("ck-rdna2 is for H3 text-to-image only, without references or canvas".into());
+    }
+    if !image_attention_modes(arch, arch, cfg!(target_os = "linux")).contains(&mode.name()) {
+        return Err(format!(
+            "image attention {} unavailable on {arch}. Use BF16 on gfx1030. ck-rdna2 requires Linux gfx1030 and --int8-attention requires gfx1100.",
+            mode.name()
+        ).into());
+    }
+    Ok(())
+}
+
+pub(super) fn set_attention(current: &mut Option<Attention>, name: &str) -> Result<()> {
+    if name == "auto" {
+        return Ok(());
+    }
+    let mode = name.parse()?;
+    check_attention(mode, false)?;
+    if current.is_some_and(|old| old != mode) {
+        return Err("conflicting image attention settings".into());
+    }
+    *current = Some(mode);
+    Ok(())
+}
+
+fn native_attention(args: &[String]) -> Result<Option<Attention>> {
+    let mut mode = None;
+    for (i, flag) in args.iter().enumerate() {
+        match flag.as_str() {
+            "--int8-attention" => set_attention(&mut mode, "int8")?,
+            "--quant" => {
+                let name = args
+                    .get(i + 1)
+                    .and_then(|v| v.strip_prefix("attn="))
+                    .ok_or("native --quant expects attn=MODE")?;
+                set_attention(&mut mode, name)?;
+            }
+            "--attention" => return Err("use --quant attn=MODE for rendering".into()),
+            _ if flag.starts_with("--quant=") => return Err("use --quant attn=MODE".into()),
+            _ => (),
+        }
+    }
+    Ok(mode)
+}
+
 impl Options {
     pub fn from_cli(args: &[String], default_size: Option<usize>) -> Result<Self> {
         let value = |key: &str| -> Result<Option<String>> {
@@ -134,10 +194,7 @@ impl Options {
                 .unwrap_or(base.forecast),
             preview: PreviewOptions::from_args(args)?,
             dump_latent: value("--dump-latent")?,
-            attention: args
-                .iter()
-                .any(|s| s == "--int8-attention")
-                .then_some(Attention::Int8),
+            attention: native_attention(args)?,
             vram_limit: value("--vram-budget")?
                 .filter(|v| v != "auto")
                 .map(|v| ram::parse_limit(&v, 0))
@@ -152,9 +209,8 @@ impl Options {
         })
     }
     pub fn validate(self, canvas: bool) -> Result<ImageRequest> {
-        #[cfg(tela_gfx1030)]
-        if !matches!(self.attention, None | Some(Attention::Bf16)) {
-            return Err("gfx1030 requires BF16 attention. Remove --int8-attention.".into());
+        if let Some(mode) = self.attention {
+            check_attention(mode, canvas)?;
         }
         let noise = Noise::from_parts(&self.noise, self.seed)?;
         let mut schedule = Schedule::new(self.steps, self.forecast)?;
@@ -280,6 +336,9 @@ impl LocalOptions {
             .map(canvas::Modifiers::parse)
             .transpose()?
             .map(|(p, m)| (p.to_owned(), m));
+        if let Some(mode) = self.image.attention {
+            check_attention(mode, !self.refs.is_empty() || self.features.is_some())?;
+        }
         let image = self.image.validate(self.canvas.is_some())?;
         super::image_check::validate_target(
             image.width,
@@ -319,6 +378,49 @@ mod tests {
         assert!(req.mask.unwrap().1.invert);
         assert_eq!(req.image.schedule.steps(), 3);
     }
+    #[test]
+    fn image_capabilities_and_native_mode_are_consistent() {
+        assert_eq!(
+            image_attention_modes("gfx1030", "gfx1030", true),
+            ["bf16", "ck-rdna2"]
+        );
+        assert_eq!(image_attention_modes("gfx1030", "gfx1030", false), ["bf16"]);
+        assert_eq!(
+            image_attention_modes("gfx1100", "gfx1100", false),
+            ["bf16", "bf16-wmma", "bf16-compensated", "int8"]
+        );
+        assert!(image_attention_modes("gfx1100", "gfx1030", true).is_empty());
+        assert_eq!(cli("").unwrap().image.attention, None);
+        assert_eq!(cli("--quant attn=auto").unwrap().image.attention, None);
+        assert_eq!(
+            cli("--quant attn=bf16").unwrap().image.attention,
+            Some(Attention::Bf16)
+        );
+        let ck = "--quant attn=ck-rdna2";
+        assert_eq!(
+            cli(ck).is_ok(),
+            cfg!(all(tela_gfx1030, target_os = "linux"))
+        );
+        for suffix in [
+            "--canvas x",
+            "--ref x",
+            "--ref-features x",
+            "--int8-attention",
+            "--quant attn=bf16",
+        ] {
+            assert!(cli(&format!("{ck} {suffix}")).is_err());
+        }
+        for bad in [
+            "--quant",
+            "--quant attn=ck-int8",
+            "--quant attn=ck-sol",
+            "--quant=attn=ck-rdna2",
+            "--quant attn=fp8",
+        ] {
+            assert!(cli(bad).is_err());
+        }
+    }
+
     #[test]
     fn native_int8_attention_requires_gfx1100() {
         let request = cli("--int8-attention");

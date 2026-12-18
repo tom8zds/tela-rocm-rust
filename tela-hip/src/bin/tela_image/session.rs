@@ -117,6 +117,10 @@ pub(super) fn request(line: &str, defaults: &LocalOptions) -> Result<LocalReques
             "preview" => image.preview.mode = Some(text()?),
             "noise" => image.noise = text()?,
             "solver" => image.solver = text()?,
+            "attention" => {
+                image.attention = None;
+                super::request::set_attention(&mut image.attention, &text()?)?;
+            }
             "canvas" => local.canvas = Some(text()?),
             "mask" => local.mask = Some(text()?),
             "diff_diffusion" => image.differential = Some(text()?),
@@ -157,6 +161,22 @@ pub(super) fn request(line: &str, defaults: &LocalOptions) -> Result<LocalReques
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn attention_is_local_to_each_request() {
+        let base = LocalOptions::default();
+        let run = |mode| request(&format!(r#"{{"out":"x","attention":"{mode}"}}"#), &base);
+        assert_eq!(
+            run("ck-rdna2").is_ok(),
+            cfg!(all(tela_gfx1030, target_os = "linux"))
+        );
+        assert!(run("ck-int8").is_err());
+        assert_eq!(run("bf16").unwrap().image.attention.unwrap().name(), "bf16");
+        assert!(request(r#"{"out":"y"}"#, &base)
+            .unwrap()
+            .image
+            .attention
+            .is_none());
+    }
     #[test]
     fn session_overrides_and_isolation() {
         let base = vec![

@@ -290,6 +290,12 @@ fn generate(state: &mut Session, req: &ImageRequest, profile: &mut profile::Prof
             canvas_input: Option<&canvas::Input>,features:Option<&str>) -> session::Result<Image> {
     #[cfg(tela_gfx1030)]
     check_image_flags(|key| std::env::var(key).as_deref() == Ok("1"))?;
+    if let Some(mode) = req.attention {
+        request::check_attention(
+            mode,
+            !pictures.is_empty() || features.is_some() || canvas_input.is_some(),
+        )?;
+    }
     let duty = match std::env::var("TELA_IMAGE_DUTY_PERCENT") {
         Ok(value) => image_duty_percent(&value)?,
         Err(std::env::VarError::NotPresent) => 100,
