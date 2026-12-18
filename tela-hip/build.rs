@@ -33,10 +33,57 @@ fn hip_root(needs_wmma: bool) -> PathBuf {
     panic!("hipcc.exe not found: set HIP_PATH or TELA_ROCM_ROOT to the ROCm installation");
 }
 
+pub(crate) fn target_arch(linux: bool, requested: Option<&str>) -> &'static str {
+    match requested {
+        Some("gfx1030") => "gfx1030",
+        Some("gfx1100") => "gfx1100",
+        Some(other) => {
+            panic!("unsupported HIP_OFFLOAD_ARCH={other:?}, expected gfx1030 or gfx1100")
+        }
+        None if linux => "gfx1030",
+        None => "gfx1100",
+    }
+}
+
+pub(crate) fn arch_sources(arch: &str) -> Vec<&'static str> {
+    let mut sources = Vec::new();
+    if arch == "gfx1030" {
+        sources.extend(["csrc/convrot_gemm_dot4.hip", "csrc/unsupported_wmma.hip"]);
+    } else {
+        sources.extend([
+            "csrc/convrot_gemm_wmma.hip",
+            "csrc/convrot_gemm_lds.hip",
+            "csrc/video_gemm.hip",
+        ]);
+    }
+
+    if arch == "gfx1100" {
+        sources.extend([
+            "csrc/comfy_kitchen/sage_attention/int8_attn.hip",
+            "csrc/comfy_kitchen/sage_attention/quant_qk_int8.hip",
+            "csrc/comfy_kitchen/sage_attention/quant_v_int8.hip",
+            "csrc/comfy_kitchen/sage_attention/sol_attn.hip",
+            "csrc/comfy_kitchen/sage_attention/sol_attn_preprocess.hip",
+            "csrc/comfy_kitchen/sage_attention/sol_attn_vtranspose.hip",
+            "csrc/comfy_kitchen/sage_attention/sol_attn_route.hip",
+            "csrc/comfy_kitchen/sage_attention/sol_attn_exact.hip",
+            "csrc/comfy_kitchen/sage_attention/sol_attn_token.hip",
+            "csrc/comfy_kitchen/sage_attention/sol_attn_producer.hip",
+        ]);
+    }
+
+    sources
+}
+
 fn main() {
     let linux = env::var("CARGO_CFG_TARGET_OS").unwrap() == "linux";
-    let arch = env::var("HIP_OFFLOAD_ARCH")
-        .unwrap_or_else(|_| if linux { "gfx1030" } else { "gfx1100" }.to_owned());
+    let requested = env::var_os("HIP_OFFLOAD_ARCH");
+    let arch = target_arch(
+        linux,
+        requested
+            .as_ref()
+            .map(|v| v.to_str().expect("invalid HIP_OFFLOAD_ARCH")),
+    );
     let rdna2 = arch == "gfx1030";
 
     println!("cargo:rustc-check-cfg=cfg(tela_gfx1030)");
@@ -93,31 +140,10 @@ fn main() {
     sources.push("csrc/video_kitchen.hip");
     sources.push("csrc/video_lora.hip");
 
-    if rdna2 {
-        sources.extend(["csrc/convrot_gemm_dot4.hip", "csrc/unsupported_wmma.hip"]);
-    } else {
-        sources.extend([
-            "csrc/convrot_gemm_wmma.hip",
-            "csrc/convrot_gemm_lds.hip",
-            "csrc/video_gemm.hip",
-        ]);
-    }
-
     if arch == "gfx1100" {
         println!("cargo:rerun-if-changed=csrc/comfy_kitchen");
-        sources.extend([
-            "csrc/comfy_kitchen/sage_attention/int8_attn.hip",
-            "csrc/comfy_kitchen/sage_attention/quant_qk_int8.hip",
-            "csrc/comfy_kitchen/sage_attention/quant_v_int8.hip",
-            "csrc/comfy_kitchen/sage_attention/sol_attn.hip",
-            "csrc/comfy_kitchen/sage_attention/sol_attn_preprocess.hip",
-            "csrc/comfy_kitchen/sage_attention/sol_attn_vtranspose.hip",
-            "csrc/comfy_kitchen/sage_attention/sol_attn_route.hip",
-            "csrc/comfy_kitchen/sage_attention/sol_attn_exact.hip",
-            "csrc/comfy_kitchen/sage_attention/sol_attn_token.hip",
-            "csrc/comfy_kitchen/sage_attention/sol_attn_producer.hip",
-        ]);
     }
+    sources.extend(arch_sources(arch));
 
     let mut objects = Vec::with_capacity(sources.len());
     for source in sources {
