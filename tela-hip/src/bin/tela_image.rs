@@ -66,7 +66,7 @@ mod progress;
 use progress::{Meter, Preview};
 
 use std::path::Path;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use tela_core::image_model::{image_forward_conditioned, ImageModelWeights};
 use tela_core::linear_bf16::LinearBf16;
@@ -224,8 +224,38 @@ fn render(state: &mut Session, req: &LocalRequest, wall: Instant) -> session::Re
     Ok(profile.finish(&state.memory))
 }
 
+// Optional wall-time pacing for image blocks and decode tiles. The device
+// can still draw full power while a kernel runs. No extra fences by default.
+fn image_duty_percent(value: &str) -> Result<u32, &'static str> {
+    value.parse::<u32>().ok().filter(|p| (1..=100).contains(p))
+        .ok_or("TELA_IMAGE_DUTY_PERCENT expects an integer from 1 to 100")
+}
+
+fn image_pause(elapsed: Duration, percent: u32) -> Duration {
+    elapsed * (100 - percent) / percent
+}
+
+#[test]
+fn image_pacing() {
+    assert_eq!(image_pause(Duration::from_millis(400), 40), Duration::from_millis(600));
+    assert_eq!(image_pause(Duration::from_secs(1), 100), Duration::ZERO);
+    assert_eq!(image_duty_percent("40"), Ok(40));
+    for bad in ["", "0", "-1", "101", "40%"] {
+        assert!(image_duty_percent(bad).is_err());
+    }
+}
+
 fn generate(state: &mut Session, req: &ImageRequest, profile: &mut profile::Profile, pictures: &[Vec<u8>],
             canvas_input: Option<&canvas::Input>,features:Option<&str>) -> session::Result<Image> {
+    let duty = match std::env::var("TELA_IMAGE_DUTY_PERCENT") {
+        Ok(value) => image_duty_percent(&value)?,
+        Err(std::env::VarError::NotPresent) => 100,
+        Err(e) => return Err(e.into()),
+    };
+    if duty < 100 {
+        log(format!("Image pacing enabled: DiT and VAE duty target {duty}%"));
+        profile.record("image_duty_percent", || serde_json::json!(duty));
+    }
     let wall=profile.wall;
     profile.record("canvas",||serde_json::json!(canvas_input.is_some()));
     let (width,height)=(req.width,req.height);
@@ -541,7 +571,10 @@ fn generate(state: &mut Session, req: &ImageRequest, profile: &mut profile::Prof
             let b = wcache.stats().bypasses;
             if b != seen_bypasses {events.push((current_step.get(), i)); seen_bypasses = b;}
         }
-        if sync_block {
+        if duty < 100 {
+            tela_hip::try_device_wait().expect("wait for image block before pause");
+            std::thread::sleep(image_pause(t_runner.elapsed(), duty));
+        } else if sync_block {
             tela_hip::device_wait();
         }
         let dt = t_runner.elapsed();
@@ -693,8 +726,14 @@ fn generate(state: &mut Session, req: &ImageRequest, profile: &mut profile::Prof
     profile.record("vae_mode",||serde_json::json!(gv.mode().name()));
     let mut decode = Meter::new("VAE decode tiles");
     let mut tiles=0;
+    let mut tile_start = Instant::now();
     let img = gv.decode_with_progress(&x0, h_lat, w_lat, gv.num_layers(), 1e-5, |n, total| {
         tiles=total;
+        // decode_into has already downloaded this tile to the host.
+        if duty < 100 && n < total {
+            std::thread::sleep(image_pause(tile_start.elapsed(), duty));
+            tile_start = Instant::now();
+        }
         decode.update(n, total, 0)
     })?;
     profile.mark("vae_decode");

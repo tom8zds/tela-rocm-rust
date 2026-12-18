@@ -45,3 +45,12 @@ fn pipeline_canary() -> Result<(), String> {
     check(GemmKernel::Pipeline, 2060, 1024, 64)?;
     check(GemmKernel::Pipeline, 2060, 21504, 64)
 }
+
+#[cfg(tela_gfx1030)]
+#[test]
+#[ignore = "requires gfx1030"]
+fn dot4_canary() -> Result<(), String> {
+    crate::select_device(0)?;
+    check(GemmKernel::Dot4, 76, 69, 35)?;
+    check(GemmKernel::Dot4, 2060, 1024, 64)
+}

@@ -4,7 +4,7 @@ pub mod qwen_weights;
 mod reference;
 mod sweep;
 pub use sweep::{ImageSweep, SweepShape};
-use crate::{hip_convrot_gemm_i8_pipeline, hip_convrot_prepare, hip_error, DeviceBuffer as Buffer};
+use crate::{hip_convrot_prepare, hip_error, DeviceBuffer as Buffer, GemmKernel};
 pub use reference::{encode_canvas, encode_reference, encode_visual, encode_visual_pair, PictureFeatures, VisionFeatures};
 use std::{ffi::c_void, ptr::null, sync::Arc};
 use tela_core::{
@@ -248,7 +248,7 @@ impl Matrix {
         let sw = float_weights(st, &format!("{name}.weight_scale"), n)?;
         let acc = Self::new(self.m, n)?;
         check(unsafe {
-            hip_convrot_gemm_i8_pipeline(
+            GemmKernel::Pipeline.native().launcher()(
                 q.ptr,
                 w.ptr,
                 acc.data.ptr,

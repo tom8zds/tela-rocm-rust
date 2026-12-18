@@ -5,6 +5,9 @@
 A from-scratch **Rust + HIP** inference pipeline for MiniMax‑H3 images and video with generated stereo audio, targeting
 **Radeon RX 7900 GRE (gfx1100) on Windows / ROCm 10.2**.
 
+This development worktree also carries **experimental Linux RX 6900 XT (gfx1030)** support for H3 image inference. It is separate from the public release target; gfx1100-specific WMMA, Comfy Kitchen and fast-video paths remain gated to gfx1100.
+
+
 It was written from scratch against the MiniMax‑H3 algorithm and validated
 numerically against a local reference implementation and ComfyUI. The local
 upstream reference snapshot (`reference/`) is **not included in public

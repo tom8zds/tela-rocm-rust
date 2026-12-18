@@ -59,6 +59,9 @@ extern "C" {
                       rows: c_int, heads: c_int, head_dim: c_int, scale: f32) -> c_int;
     fn hip_convrot_gemm_i8(q: *const c_void, codes: *const c_void, acc: *mut c_void, m: c_int,
                            n: c_int, k: c_int) -> c_int;
+    #[cfg(tela_gfx1030)]
+    fn hip_convrot_gemm_i8_dot4(q: *const c_void, codes: *const c_void, acc: *mut c_void,
+                               m: c_int, n: c_int, k: c_int) -> c_int;
     fn hip_convrot_gemm_i8_wmma(q: *const c_void, codes: *const c_void, acc: *mut c_void,
                                 m: c_int, n: c_int, k: c_int) -> c_int;
     fn hip_convrot_gemm_i8_pipeline(q: *const c_void, codes: *const c_void, acc: *mut c_void,
@@ -78,6 +81,8 @@ extern "C" {
     fn hip_w4a8_to_i8(packed: *const c_void, codebook: *const c_void, s_channel: *const c_void,
                       s_rel: *const c_void, out: *mut c_void, out_scale: *mut c_void, n: c_int,
                       k: c_int, group: c_int, num_groups: c_int) -> c_int;
+    fn hip_quantize_rows_plain(x: *const f32, q: *mut c_void, sx: *mut c_void,
+                               m: c_int, k: c_int) -> c_int;
     fn hip_quantize_rows_plain_bf16(x: *const c_void, q: *mut c_void, sx: *mut c_void,
                                     m: c_int, k: c_int) -> c_int;
     fn hipHostFree(ptr: *mut c_void) -> c_int;
@@ -93,6 +98,10 @@ unsafe fn hipMemcpy(dst: *mut c_void, src: *const c_void, bytes: usize, kind: Hi
 
 /// HIP device ordinals are per-thread. Call on the thread owning the render session.
 pub fn select_device(device:i32)->Result<(),String>{
+    #[cfg(tela_gfx1030)]
+    if !visible_devices()?.iter().any(|gpu| gpu.ordinal == device && gpu.arch == "gfx1030") {
+        return Err("selected HIP device must be gfx1030 for this build".into());
+    }
     let rc=unsafe {hipSetDevice(device)};
     if rc==0 {Ok(())}else{Err(hip_error(rc))}
 }
@@ -269,6 +278,9 @@ impl VramBudget {
 pub enum GemmKernel {
     /// Plain tiled kernel, one int32 MAC per thread iteration. The correctness baseline.
     Naive,
+    /// Signed packed INT8 dot products, predicated 64x64x32 tiles.
+    #[cfg(tela_gfx1030)]
+    Dot4,
     /// One 16x16 rocWMMA fragment per wave. M, N, K must be multiples of 16.
     Wmma,
     /// Reuse operands across eight fragments per wave. Requires complete 64x128x16 tiles.
@@ -282,9 +294,30 @@ pub enum GemmKernel {
 type GemmFn = unsafe extern "C" fn(*const c_void, *const c_void, *mut c_void, c_int, c_int, c_int) -> c_int;
 
 impl GemmKernel {
+    // Apply only to model defaults. Explicit kernel diagnostics must keep
+    // their original entry points and report unsupported WMMA on RDNA2.
+    fn native(self) -> Self {
+        #[cfg(tela_gfx1030)]
+        { if self == Self::Naive { self } else { Self::Dot4 } }
+        #[cfg(not(tela_gfx1030))]
+        { self }
+    }
+
+    // DOT4 masks both edge tiles. Preserve the original image workspace and
+    // launch dimensions for RDNA 3, including the register kernel.
+    fn projection_rows(self, m: usize) -> usize {
+        #[cfg(tela_gfx1030)]
+        if self == Self::Dot4 {
+            return m;
+        }
+        m.next_multiple_of(64)
+    }
+
     fn launcher(self) -> GemmFn {
         match self {
             Self::Naive => hip_convrot_gemm_i8,
+            #[cfg(tela_gfx1030)]
+            Self::Dot4 => hip_convrot_gemm_i8_dot4,
             Self::Wmma => hip_convrot_gemm_i8_wmma,
             Self::Register => hip_convrot_gemm_i8_reg,
             Self::Lds => hip_convrot_gemm_i8_lds,
@@ -438,8 +471,7 @@ pub struct GpuConvRotWeights {
     pub n: usize,
     pub k: usize,
     pub scale: Vec<f32>,
-    /// True when the codes are in the plain weight basis (no Hadamard rotation), which is
-    /// what the W4A8 bridge produces: activations must then be quantized without rotating.
+    /// Plain weights skip the Hadamard rotation. H3 W4A8 retains the ConvRot basis.
     pub plain: bool,
     scratch: std::sync::Arc<DeviceScratch>,
 }
@@ -677,60 +709,45 @@ impl PackedW4a8 {
     }
 }
 
-/// `acc = q · codesᵀ` on the tensor cores; `q` is `[m, k]` host memory, result `[m, n]`.
+// The small-M kernel loads complete dwords. A tail shorter than four
+// bytes must go to a predicated kernel, even for a single prompt token.
+fn text_gemm(m: usize, k: usize, default: GemmKernel) -> (GemmFn, usize) {
+    if m <= 8 && k % 4 == 0 {
+        return (hip_gemm_i8_small_m, m);
+    }
+    let kernel = default.native();
+    if !cfg!(tela_gfx1030) && k % 16 != 0 {
+        return (GemmKernel::Naive.launcher(), m);
+    }
+    let rows = if kernel == GemmKernel::Wmma { kernel.projection_rows(m) } else { m };
+    (kernel.launcher(), rows)
+}
+
+/// `acc = q · codesᵀ` with resident weights. Only WMMA needs padded host rows.
 pub fn gemm_i8(weights: &GpuConvRotWeights, q: &[i8], m: usize) -> Result<Vec<i32>, String> {
     if q.len() != m * weights.k {
         return Err(format!("q must be [{m}, {}], got {}", weights.k, q.len()));
     }
-    if m <= 8 {
-        let d_q = DeviceBuffer::upload(q)?;
-        let d_acc = DeviceBuffer::new(m * weights.n * std::mem::size_of::<i32>())?;
-        let rc = unsafe {
-            hip_gemm_i8_small_m(
-                d_q.ptr,
-                weights.codes.ptr,
-                d_acc.ptr,
-                m as c_int,
-                weights.n as c_int,
-                weights.k as c_int,
-            )
-        };
-        if rc != 0 {
-            return Err(hip_error(rc));
-        }
-        let mut acc = vec![0i32; m * weights.n];
-        d_acc.download(&mut acc)?;
-        return Ok(acc);
-    }
-
-    // The WMMA kernel works in 64x32 blocks with no predication, so pad the row count up to
-    // the block height: an un-padded last tile reads and writes past the buffers.
-    let m_pad = m.div_ceil(64) * 64;
-    let mut q_pad = vec![0i8; m_pad * weights.k];
-    q_pad[..m * weights.k].copy_from_slice(q);
-
-    let d_q = DeviceBuffer::upload(&q_pad)?;
-    let d_acc = DeviceBuffer::new(m_pad * weights.n * std::mem::size_of::<i32>())?;
+    let (launch, rows) = text_gemm(m, weights.k, GemmKernel::Wmma);
+    let d_q = if rows == m {
+        DeviceBuffer::upload(q)?
+    } else {
+        let mut padded = vec![0i8; rows * weights.k];
+        padded[..q.len()].copy_from_slice(q);
+        DeviceBuffer::upload(&padded)?
+    };
+    let d_acc = DeviceBuffer::new(rows * weights.n * std::mem::size_of::<i32>())?;
     let rc = unsafe {
-        hip_convrot_gemm_i8_wmma(
-            d_q.ptr,
-            weights.codes.ptr,
-            d_acc.ptr,
-            m_pad as c_int,
-            weights.n as c_int,
-            weights.k as c_int,
-        )
+        launch(d_q.ptr, weights.codes.ptr, d_acc.ptr, rows as c_int,
+               weights.n as c_int, weights.k as c_int)
     };
     if rc != 0 {
         return Err(hip_error(rc));
     }
-    let mut acc_pad = vec![0i32; m_pad * weights.n];
-    d_acc.download(&mut acc_pad)?;
-    Ok(acc_pad[..m * weights.n].to_vec())
+    let mut acc = vec![0i32; m * weights.n];
+    d_acc.download(&mut acc)?;
+    Ok(acc)
 }
-
-
-
 
 /// Build a `ConvRotInt8Linear` whose GEMMs run on the tensor cores, keeping only the row
 /// scales on the host.
@@ -845,7 +862,7 @@ impl GpuConvRotWeights {
         let mut st = self.scratch.state.lock().unwrap();
 
         // The Hadamard table never changes: upload it once.
-        if !self.scratch.text_pipeline && st.h.is_none() {
+        if !self.plain && !self.scratch.text_pipeline && st.h.is_none() {
             st.h = Some(DeviceBuffer::upload(tela_core::convrot::hadamard256_cached())?);
         }
         let x_bytes = m * self.k * std::mem::size_of::<f32>();
@@ -867,68 +884,28 @@ impl GpuConvRotWeights {
                 return Err(hip_error(rc));
             }
         }
-        if self.plain {
-            // No rotation: quantize the activations per row as they are.
-            let rc = unsafe {
-                hip_quantize_rows_plain_bf16(
-                    st.ptr(0),
-                    st.ptr(2),
-                    st.ptr(3),
-                    m as c_int,
-                    self.k as c_int,
-                )
-            };
-            if rc != 0 {
-                return Err(hip_error(rc));
-            }
-            st.ensure(4, m * self.n * std::mem::size_of::<i32>())?;
-            let d_acc = st.ptr(4);
-            let rc = unsafe {
-                hip_gemm_i8_small_m(st.ptr(2), self.codes.ptr, d_acc, m as c_int,
-                                    self.n as c_int, self.k as c_int)
-            };
-            if rc != 0 {
-                return Err(hip_error(rc));
-            }
-            let mut acc = vec![0i32; m * self.n];
-            let mut sx = vec![0f32; m];
-            unsafe {
-                hipMemcpy(acc.as_mut_ptr() as *mut c_void, d_acc, acc.len() * 4,
-                          HipMemcpyKind::DeviceToHost);
-                hipMemcpy(sx.as_mut_ptr() as *mut c_void, st.ptr(3), sx_bytes,
-                          HipMemcpyKind::DeviceToHost);
-            }
-            drop(st);
-            return Ok((acc, sx));
-        }
-        let d_h_ptr = st.h.as_ref().map_or(std::ptr::null_mut(), |h| h.ptr);
-        let d_x_ptr = st.ptr(0);
-        let d_xr_ptr = st.ptr(1);
-        let d_q_ptr = st.ptr(2);
-        let d_sx_ptr = st.ptr(3);
-
         let rc = unsafe {
-            hip_convrot_prepare(
-                d_x_ptr as *const std::os::raw::c_float,
-                d_h_ptr as *const f64,
-                d_xr_ptr as *mut f64,
-                m as c_int,
-                self.k as c_int,
-                d_q_ptr,
-                d_sx_ptr as *mut std::os::raw::c_float,
-            )
+            if self.plain {
+                // The host uploaded FP32. The BF16 quantizer is only for
+                // device-resident DiT inputs.
+                hip_quantize_rows_plain(st.ptr(0).cast(), st.ptr(2), st.ptr(3),
+                                        m as c_int, self.k as c_int)
+            } else {
+                let h = st.h.as_ref().map_or(std::ptr::null(), |h| h.ptr as *const f64);
+                hip_convrot_prepare(st.ptr(0).cast(), h, st.ptr(1).cast(),
+                                    m as c_int, self.k as c_int, st.ptr(2), st.ptr(3).cast())
+            }
         };
         if rc != 0 {
-            return Err(format!("hip_convrot_prepare failed with code {rc}"));
+            return Err(hip_error(rc));
         }
-        let (d_q_ptr2, d_sx_ptr2) = (d_q_ptr, d_sx_ptr);
+        let (d_q_ptr2, d_sx_ptr2) = (st.ptr(2), st.ptr(3));
 
-        if m <= 8 || self.scratch.text_pipeline {
-            // The pipeline masks partial M/N tiles and accepts the exact
-            // row count, so the quantized tensor never has to visit the host.
+        if m <= 8 || self.plain || self.scratch.text_pipeline || cfg!(tela_gfx1030) {
+            // Both the pipeline and DOT4 accept the exact number of rows.
             st.ensure(4, m * self.n * std::mem::size_of::<i32>())?;
             let d_acc = st.ptr(4);
-            let launch: GemmFn = if m <= 8 { hip_gemm_i8_small_m } else { hip_convrot_gemm_i8_pipeline };
+            let (launch, _) = text_gemm(m, self.k, GemmKernel::Pipeline);
             let rc = unsafe {
                 launch(
                     d_q_ptr2,
@@ -1323,15 +1300,17 @@ pub fn device_epilogue(
 }
 
 impl GpuConvRotWeights {
-    /// Rotation + quantization + int8 GEMM, leaving the int32 accumulators on the device.
+    /// Multiply already quantized rows, leaving the int32 accumulators on the device.
     pub fn matmul_to_device(&self, x: &DeviceBuffer, sx: &DeviceBuffer, m: usize) -> Result<DeviceBuffer, String> {
-        let m_pad = m.div_ceil(64) * 64;
+        let kernel = GemmKernel::Wmma.native();
+        let m_pad = kernel.projection_rows(m);
+        if x.bytes < m_pad * self.k {
+            return Err("short quantized GEMM input".into());
+        }
         let acc = DeviceBuffer::new(m_pad * self.n * std::mem::size_of::<i32>())?;
-        // x must already be rotated+quantized into the scratch; reuse the fused prep path by
-        // running it into the shared scratch and then the WMMA GEMM.
         let _ = sx;
         let rc = unsafe {
-            hip_convrot_gemm_i8_wmma(
+            kernel.launcher()(
                 x.ptr,
                 self.codes.ptr,
                 acc.ptr,
@@ -1549,3 +1528,6 @@ pub fn device_split2(
 
 #[cfg(test)]
 mod lds_guard;
+
+#[cfg(all(test, tela_gfx1030))]
+mod dot4_tests;

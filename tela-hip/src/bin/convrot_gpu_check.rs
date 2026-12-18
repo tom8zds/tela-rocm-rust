@@ -1,6 +1,6 @@
 //! End-to-end check of the M0 chain on the GPU:
 //!
-//!   fixture (numpy)  ->  int8 codes + quantized activations  ->  HIP int8 GEMM on gfx1100
+//!   fixture (numpy)  ->  int8 codes + quantized activations  ->  native HIP int8 GEMM
 //!                    ->  compare the int32 accumulator and the rescaled f32 output
 //!
 //! The accumulator comparison must be exact (integers), so any mismatch is a real bug
@@ -13,7 +13,7 @@
 use std::path::PathBuf;
 
 use tela_core::SafeTensors;
-use tela_hip::convrot_gemm_i8;
+use tela_hip::{convrot_gemm_i8_with, GemmKernel};
 
 fn fixture_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -47,10 +47,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let y_ref = st.f32("y")?;
 
     println!("fixture: m={m} n={n} k={k}");
-    println!("running HIP int8 GEMM on gfx1100 ...");
+    #[cfg(tela_gfx1030)]
+    let kernel = GemmKernel::Dot4;
+    #[cfg(not(tela_gfx1030))]
+    let kernel = GemmKernel::Naive;
+    println!("running {kernel:?} HIP int8 GEMM on {} ...", env!("TELA_COMPILED_ARCH"));
 
     let t0 = std::time::Instant::now();
-    let acc_gpu = convrot_gemm_i8(&q, &codes, m, n, k)?;
+    let acc_gpu = convrot_gemm_i8_with(&q, &codes, m, n, k, kernel)?;
     println!("kernel ok in {:?}", t0.elapsed());
 
     let mismatches = acc_gpu

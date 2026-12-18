@@ -15,12 +15,13 @@ constexpr int ROWS = 8;
 constexpr int LANES = 16;
 constexpr int MAX_M = 8;
 
+// One 16-lane subgroup can exit at j >= n. Only name participating lanes in the shuffle.
 __device__ __forceinline__ void reduce16(int* a, int m) {
 #pragma unroll
   for (int off = 8; off > 0; off >>= 1) {
 #pragma unroll
     for (int i = 0; i < MAX_M; ++i) {
-      a[i] += __shfl_down_sync(0xffffffffffffffffull, a[i], off, LANES);
+      a[i] += __shfl_down_sync(__activemask(), a[i], off, LANES);
     }
   }
 }
@@ -30,7 +31,7 @@ __device__ __forceinline__ void reduce16f(float* a, int m) {
   for (int off = 8; off > 0; off >>= 1) {
 #pragma unroll
     for (int i = 0; i < MAX_M; ++i) {
-      a[i] += __shfl_down_sync(0xffffffffffffffffull, a[i], off, LANES);
+      a[i] += __shfl_down_sync(__activemask(), a[i], off, LANES);
     }
   }
 }
@@ -53,15 +54,20 @@ __global__ void gemm_i8_small_m_kernel(const int8_t* __restrict__ q,
   for (int kk = lane * 4; kk + 3 < k; kk += LANES * 4) {
     int wv;
     __builtin_memcpy(&wv, wrow + kk, 4);
-    const int8_t* wb = reinterpret_cast<const int8_t*>(&wv);
+
 #pragma unroll
     for (int i = 0; i < MAX_M; ++i) {
       if (i < m) {
         int qv;
         __builtin_memcpy(&qv, q + (size_t)i * k + kk, 4);
+#if defined(__gfx1030__)
+        a[i] = __builtin_amdgcn_sdot4(qv, wv, a[i], false);
+#else
+        const int8_t* wb = reinterpret_cast<const int8_t*>(&wv);
         const int8_t* qb = reinterpret_cast<const int8_t*>(&qv);
         a[i] += (int)qb[0] * wb[0] + (int)qb[1] * wb[1] + (int)qb[2] * wb[2] +
                 (int)qb[3] * wb[3];
+#endif
       }
     }
   }

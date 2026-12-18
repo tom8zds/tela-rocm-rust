@@ -2,46 +2,70 @@ use std::env;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// Locate the ROCm/HIP installation and compile the HIP translation unit with hipcc.
-fn hip_root() -> PathBuf {
-    // Prefer a tree that actually ships rocWMMA: an inherited HIP_PATH may point at an
-    // older ROCm that has no rocwmma headers.
+/// Locate a Windows ROCm installation. Linux uses the ROCm tree selected by HIP_PATH.
+fn hip_root(needs_wmma: bool) -> PathBuf {
     if let Ok(p) = env::var("HIP_PATH") {
         let root = Path::new(&p);
         if root.join("bin").join("hipcc.exe").exists()
-            && root
-                .join("include")
-                .join("rocwmma")
-                .join("rocwmma.hpp")
-                .exists()
+            && (!needs_wmma
+                || root
+                    .join("include")
+                    .join("rocwmma")
+                    .join("rocwmma.hpp")
+                    .exists())
         {
             return PathBuf::from(p);
         }
     }
-    let mut candidates: Vec<PathBuf> = Vec::new();
+
+    let mut candidates = Vec::new();
     if let Ok(p) = env::var("TELA_ROCM_ROOT") {
         candidates.push(PathBuf::from(p));
     }
     candidates.push(PathBuf::from(r"C:\Program Files\AMD\ROCm"));
-    for base in candidates {
-        if base.join("bin").join("hipcc.exe").exists() {
-            return base;
+
+    for root in candidates {
+        if root.join("bin").join("hipcc.exe").exists() {
+            return root;
         }
     }
-    panic!("hipcc.exe not found: set HIP_PATH to the ROCm installation root");
+
+    panic!("hipcc.exe not found: set HIP_PATH or TELA_ROCM_ROOT to the ROCm installation");
 }
 
 fn main() {
-    let root = hip_root();
-    let hipcc = root.join("bin").join("hipcc.exe");
-    let arch = env::var("HIP_OFFLOAD_ARCH").unwrap_or_else(|_| "gfx1100".to_string());
+    let linux = env::var("CARGO_CFG_TARGET_OS").unwrap() == "linux";
+    let arch = env::var("HIP_OFFLOAD_ARCH")
+        .unwrap_or_else(|_| if linux { "gfx1030" } else { "gfx1100" }.to_owned());
+    let rdna2 = arch == "gfx1030";
+
+    println!("cargo:rustc-check-cfg=cfg(tela_gfx1030)");
+    if rdna2 {
+        println!("cargo:rustc-cfg=tela_gfx1030");
+    }
+
+    let (root, compiler, headers) = if linux {
+        println!("cargo:rerun-if-env-changed=HIP_HEADERS");
+        let root = PathBuf::from(env::var_os("HIP_PATH").unwrap_or_else(|| "/opt/rocm".into()));
+        let headers = env::var_os("HIP_HEADERS")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| root.clone());
+        let clang = root.join("lib/llvm/bin/clang++");
+        (root, clang, headers)
+    } else {
+        let root = hip_root(!rdna2);
+        let compiler = root.join("bin/hipcc.exe");
+        (root.clone(), compiler, root)
+    };
 
     println!("cargo:rustc-env=TELA_COMPILED_ARCH={arch}");
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
+
+    // Common kernels are shared by RDNA2 and RDNA3. Architecture-specific GEMM
+    // translation units are selected below: RDNA2 uses predicated DOT4 and
+    // explicit WMMA stubs; gfx1100 uses rocWMMA/WMMA implementations.
     let mut sources = vec![
         "csrc/convrot_gemm.hip",
-        "csrc/convrot_gemm_wmma.hip",
-        "csrc/convrot_gemm_lds.hip",
         "csrc/convrot_prep.hip",
         "csrc/block_ops.hip",
         "csrc/attn.hip",
@@ -57,18 +81,28 @@ fn main() {
         "csrc/device_info.hip",
         "csrc/video_int4.hip",
         "csrc/video_io.hip",
-        "csrc/video_gemm.hip",
         "csrc/video_decode.hip",
         "csrc/video_encode.hip",
         "csrc/audio_decode.hip",
+        "csrc/relayvsr.hip",
+        "csrc/seedvr2.hip",
+        "csrc/audio_encode.hip",
+        "csrc/video_inpaint.hip",
+        "csrc/latent_upscaler.hip",
     ];
     sources.push("csrc/video_kitchen.hip");
     sources.push("csrc/video_lora.hip");
-    sources.push("csrc/relayvsr.hip");
-    sources.push("csrc/seedvr2.hip");
-    sources.push("csrc/audio_encode.hip");
-    sources.push("csrc/video_inpaint.hip");
-    sources.push("csrc/latent_upscaler.hip");
+
+    if rdna2 {
+        sources.extend(["csrc/convrot_gemm_dot4.hip", "csrc/unsupported_wmma.hip"]);
+    } else {
+        sources.extend([
+            "csrc/convrot_gemm_wmma.hip",
+            "csrc/convrot_gemm_lds.hip",
+            "csrc/video_gemm.hip",
+        ]);
+    }
+
     if arch == "gfx1100" {
         println!("cargo:rerun-if-changed=csrc/comfy_kitchen");
         sources.extend([
@@ -84,51 +118,62 @@ fn main() {
             "csrc/comfy_kitchen/sage_attention/sol_attn_producer.hip",
         ]);
     }
-    let mut objs = Vec::new();
 
-    for src in sources {
-        let src = PathBuf::from(src);
-        let stem = src.file_stem().unwrap().to_string_lossy().to_string();
-        let obj = out_dir.join(format!("{stem}.obj"));
-        println!("cargo:rerun-if-changed={}", src.display());
+    let mut objects = Vec::with_capacity(sources.len());
+    for source in sources {
+        let source = PathBuf::from(source);
+        let stem = source.file_stem().unwrap().to_string_lossy().to_string();
+        let object = out_dir.join(format!("{stem}.obj"));
+        println!("cargo:rerun-if-changed={}", source.display());
 
-        // The portable dist does not register its device bitcode with clang.
         let device_lib = root.join("lib").join("llvm").join("amdgcn").join("bitcode");
-        let mut cmd = Command::new(&hipcc);
-        cmd.args(["-O3", "-std=c++17"])
+        let mut command = Command::new(&compiler);
+        if linux {
+            command
+                .args(["-x", "hip", "-fPIC"])
+                .arg(format!("--hip-path={}", headers.display()));
+        }
+        command
+            .args(["-O3", "-std=c++17"])
             .arg(format!("--offload-arch={arch}"))
-            .arg(format!("-I{}", root.join("include").display()));
+            .arg(format!("-I{}", headers.join("include").display()));
+
         if arch == "gfx1100"
             && matches!(
-                stem.as_ref(),
+                stem.as_str(),
                 "attn_int8" | "attn_bf16" | "convrot_gemm_lds" | "video_gemm" | "video_encode"
             )
         {
-            cmd.arg("-DTELA_GFX1100");
+            command.arg("-DTELA_GFX1100");
         }
         if matches!(stem.as_str(), "video_kitchen" | "video_lora") && arch == "gfx1100" {
-            cmd.arg("-DTELA_GFX1100");
+            command.arg("-DTELA_GFX1100");
         }
-        if src.starts_with("csrc/comfy_kitchen") {
-            cmd.args([
+        if source.starts_with("csrc/comfy_kitchen") {
+            command.args([
                 "-Icsrc/comfy_kitchen",
                 "-ffast-math",
                 "-mno-wavefrontsize64",
             ]);
         }
         if device_lib.exists() {
-            cmd.arg(format!("--rocm-device-lib-path={}", device_lib.display()));
+            command.arg(format!("--rocm-device-lib-path={}", device_lib.display()));
         }
-        let status = cmd
+
+        let status = command
             .args(["-c"])
-            .arg(&src)
+            .arg(&source)
             .arg("-o")
-            .arg(&obj)
+            .arg(&object)
             .env("HIP_PATH", &root)
             .status()
-            .unwrap_or_else(|e| panic!("failed to run {}: {e}", hipcc.display()));
-        assert!(status.success(), "hipcc failed for {}", src.display());
-        objs.push(obj);
+            .unwrap_or_else(|error| panic!("failed to run {}: {error}", compiler.display()));
+        assert!(
+            status.success(),
+            "HIP compiler failed for {}",
+            source.display()
+        );
+        objects.push(object);
     }
 
     println!("cargo:rerun-if-env-changed=HIP_PATH");
@@ -139,8 +184,28 @@ fn main() {
         "cargo:rustc-link-search=native={}",
         root.join("lib").display()
     );
+    if linux {
+        let archive = out_dir.join("libtela_hip_kernels.a");
+        // llvm-ar replaces members by name. Never carry stale objects across targets.
+        if archive.exists() {
+            std::fs::remove_file(&archive).expect("remove previous HIP kernel archive");
+        }
+        let status = Command::new(root.join("lib/llvm/bin/llvm-ar"))
+            .arg("rcs")
+            .arg(&archive)
+            .args(&objects)
+            .status()
+            .expect("run llvm-ar");
+        assert!(status.success(), "could not archive HIP kernels");
+        println!("cargo:rustc-link-search=native={}", out_dir.display());
+        println!("cargo:rustc-link-lib=static=tela_hip_kernels");
+        println!("cargo:rustc-link-lib=dylib=stdc++");
+        println!("cargo:rustc-link-lib=dylib=amdhip64");
+        return;
+    }
+
     println!("cargo:rustc-link-lib=dylib=amdhip64");
-    for obj in objs {
-        println!("cargo:rustc-link-arg={}", obj.display());
+    for object in objects {
+        println!("cargo:rustc-link-arg={}", object.display());
     }
 }

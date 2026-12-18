@@ -209,7 +209,9 @@ impl DitKernels {
     }
 
     fn from_env(optimized: bool) -> Self {
-        Self::resolve(optimized, |name| std::env::var(name).ok().map(|v| v == "1"))
+        let mut kernels = Self::resolve(optimized, |name| std::env::var(name).ok().map(|v| v == "1"));
+        kernels.gemm = kernels.gemm.native();
+        kernels
     }
 
     fn resolve(optimized: bool, setting: impl Fn(&str) -> Option<bool>) -> Self {
@@ -858,8 +860,9 @@ fn gemm(
     // The INT8 codes and per-row scales are the only live results of prepare.
     // Both kernels use the default stream; no pointer aliases a live input.
     let acc = acc.unwrap_or(xr);
-    let m_pad = rows.div_ceil(64) * 64;
-    if acc.bytes < m_pad * w.n * F32 || out.bytes < m_pad * w.n * BF16 || q.bytes < m_pad * w.k {
+    let active = kernels.gemm.projection_rows(rows);
+    if acc.bytes < active * w.n * F32 || out.bytes < active * w.n * BF16
+        || q.bytes < active * w.k || sx.bytes < active * F32 {
         return Err("short image projection workspace".into());
     }
     unsafe {
@@ -867,15 +870,15 @@ fn gemm(
             q.ptr,
             w.codes_ptr(),
             acc.ptr,
-            m_pad as std::os::raw::c_int,
+            active as std::os::raw::c_int,
             w.n as std::os::raw::c_int,
             w.k as std::os::raw::c_int,
         );
         if rc != 0 {
-            return Err(format!("wmma gemm failed: {rc}"));
+            return Err(format!("{:?} gemm failed: {rc}", kernels.gemm));
         }
     }
-    device_epilogue(acc, sx, w.scale_buf(), None, out, m_pad, w.n)?;
+    device_epilogue(acc, sx, w.scale_buf(), None, out, active, w.n)?;
     Ok(w.n)
 }
 
