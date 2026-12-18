@@ -45,10 +45,16 @@ pub(crate) fn target_arch(linux: bool, requested: Option<&str>) -> &'static str 
     }
 }
 
-pub(crate) fn arch_sources(arch: &str) -> Vec<&'static str> {
+pub(crate) fn arch_sources(arch: &str, linux: bool) -> Vec<&'static str> {
     let mut sources = Vec::new();
     if arch == "gfx1030" {
         sources.extend(["csrc/convrot_gemm_dot4.hip", "csrc/unsupported_wmma.hip"]);
+        if linux {
+            sources.extend([
+                "csrc/comfy_kitchen/sage_attention/sage_attn_gfx103x.hip",
+                "csrc/image_rdna2.hip",
+            ]);
+        }
     } else {
         sources.extend([
             "csrc/convrot_gemm_wmma.hip",
@@ -143,7 +149,11 @@ fn main() {
     if arch == "gfx1100" {
         println!("cargo:rerun-if-changed=csrc/comfy_kitchen");
     }
-    sources.extend(arch_sources(arch));
+    if linux && rdna2 {
+        println!("cargo:rerun-if-changed=csrc/comfy_kitchen/mma_gfx103x.h");
+        println!("cargo:rerun-if-changed=csrc/comfy_kitchen/sage_attention/sage_attn_gfx103x.h");
+    }
+    sources.extend(arch_sources(arch, linux));
 
     let mut objects = Vec::with_capacity(sources.len());
     for source in sources {
@@ -175,7 +185,9 @@ fn main() {
         if matches!(stem.as_str(), "video_kitchen" | "video_lora") && arch == "gfx1100" {
             command.arg("-DTELA_GFX1100");
         }
-        if source.starts_with("csrc/comfy_kitchen") {
+        if rdna2 && stem == "sage_attn_gfx103x" {
+            command.arg("-mno-wavefrontsize64");
+        } else if source.starts_with("csrc/comfy_kitchen") {
             command.args([
                 "-Icsrc/comfy_kitchen",
                 "-ffast-math",

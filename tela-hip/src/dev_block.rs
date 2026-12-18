@@ -19,6 +19,7 @@
 mod image;
 mod image_gemm;
 mod projection_trace;
+mod rdna2;
 mod tiled;
 #[cfg(test)]
 pub(crate) use tiled::VideoNorm;
@@ -156,6 +157,7 @@ pub enum Attention {
     Bf16Wmma,
     Bf16Compensated,
     Int8,
+    KitchenRdna2,
     // Video-only. The shared image FromStr deliberately omits these.
     KitchenInt8,
     KitchenInt8Tiled,
@@ -169,6 +171,7 @@ impl Attention {
             Self::Bf16Wmma => "bf16-wmma",
             Self::Bf16Compensated => "bf16-compensated",
             Self::Int8 => "int8",
+            Self::KitchenRdna2 => "ck-rdna2",
             Self::KitchenInt8 => "ck-int8",
             Self::KitchenInt8Tiled => "ck-int8-tiled",
             Self::KitchenSol => "ck-sol",
@@ -184,6 +187,7 @@ impl std::str::FromStr for Attention {
             "bf16-wmma" => Ok(Self::Bf16Wmma),
             "bf16-compensated" => Ok(Self::Bf16Compensated),
             "int8" => Ok(Self::Int8),
+            "ck-rdna2" => Ok(Self::KitchenRdna2),
             _ => Err(format!("unsupported DiT attention: {value}")),
         }
     }
@@ -248,6 +252,7 @@ pub struct DevBlockScratch {
     image: Option<ImageBuffers>,
     trace_phases: bool,
     image_reuse_v: bool,
+    image_rdna2: bool,
     direct_tiles: bool,
     #[cfg(test)]
     pub(crate) video_norm: VideoNorm,
@@ -473,6 +478,7 @@ impl DevBlockScratch {
             }) },
             trace_phases: trace_on(),
             image_reuse_v: !video_only && image.reuse_v(),
+            image_rdna2: !video_only && image.rdna2,
             direct_tiles: !video_only && image.direct_tiles(),
             #[cfg(test)]
             video_norm: VideoNorm::Copy,
@@ -520,6 +526,19 @@ impl DevBlockScratch {
         let scale = 1.0f32 / (HEAD_DIM as f32).sqrt();
         let _t = self.trace_phases.then(std::time::Instant::now);
         match (&mut self.attn, self.kernels.attention) {
+            (out, Attention::KitchenRdna2) => {
+                if !self.image_rdna2 {
+                    return Err("ck-rdna2 requires its H3 image workspace".into());
+                }
+                rdna2::run(
+                    &self.q,
+                    &self.k,
+                    &self.v,
+                    out.as_mut().ok_or("ck-rdna2 requires separate output")?,
+                    &mut self.qkv,
+                    rows,
+                )?;
+            }
             (out, mode @ (Attention::KitchenInt8 | Attention::KitchenInt8Tiled | Attention::KitchenSol | Attention::KitchenSolTiled)) => {
                 if self.image.is_some() || self.acc.is_none() {return Err("Comfy Kitchen requires video workspace".into());}
                 let kernel = crate::video_kitchen::Kernel::for_attention(mode).ok_or("invalid video attention")?;

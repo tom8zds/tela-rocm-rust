@@ -9,6 +9,7 @@ pub struct ImagePlan {
     padded: usize,
     compact: bool,
     reuse_v: bool,
+    pub(super) rdna2: bool,
     direct: bool,
     tile: usize,
 }
@@ -56,6 +57,7 @@ impl ImagePlan {
             padded: rows.next_multiple_of(64),
             compact,
             reuse_v: false,
+            rdna2: false,
             direct: false,
             tile: rows.next_multiple_of(64),
         })
@@ -82,6 +84,7 @@ impl ImagePlan {
     /// Only WMMA consumes every V row before writing the first output. Its
     /// transposed V lives in the idle ConvRot area between projections.
     pub fn with_attention(mut self, attention: Attention, reuse: bool) -> Self {
+        self.rdna2 = attention == Attention::KitchenRdna2;
         self.reuse_v = reuse
             && self.compact
             && matches!(attention, Attention::Bf16Wmma | Attention::Bf16Compensated);
@@ -144,6 +147,11 @@ impl ImagePlan {
         if self.reuse_v {
             return self.tile * BF16 * QKV_DIM.max(2 * FFN);
         }
+        if self.rdna2 {
+            // Projection tiles shrink independently of global attention.
+            return (self.tile * BF16 * QKV_DIM.max(2 * FFN))
+                .max(rdna2::workspace_bytes(self.rows).expect("validated image geometry"));
+        }
         // Packed INT8 attention and the BF16 V transpose use this after QKV.
         let work =
             crate::attn_int8::workspace_bytes(self.rows, HEADS).expect("validated image geometry");
@@ -186,6 +194,28 @@ impl ImagePlan {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rdna2_plan_covers_all_rows_and_resets_on_mode_change() {
+        for rows in [1, 15, 32, 1023, 1024, 1025, 65535] {
+            for compact in [true, false] {
+                let base = ImagePlan::new(rows, compact).unwrap();
+                let base = if compact {
+                    base.chunk("64").unwrap()
+                } else {
+                    base
+                };
+                let plan = base.with_attention(Attention::KitchenRdna2, true);
+                assert!(plan.rdna2 && !plan.reuse_v());
+                assert!(plan.qkv_bytes() >= rdna2::workspace_bytes(rows).unwrap());
+                let reset = plan.with_attention(Attention::Bf16, false);
+                assert!(!reset.rdna2 && !reset.reuse_v());
+                assert_eq!(reset.bytes(), base.bytes());
+            }
+        }
+        for rows in [0, 65536, usize::MAX] {
+            assert!(rdna2::workspace_bytes(rows).is_err());
+        }
+    }
     #[test]
     fn image_target_defaults_and_overrides() {
         use crate::GemmKernel;

@@ -17,12 +17,19 @@ fn linux_defaults_to_dot4_and_windows_to_wmma() {
 
 #[test]
 fn kernel_sets_are_disjoint() {
-    let dot4 = arch_sources("gfx1030");
+    let dot4 = arch_sources("gfx1030", true);
     assert_eq!(
         dot4,
-        ["csrc/convrot_gemm_dot4.hip", "csrc/unsupported_wmma.hip"]
+        [
+            "csrc/convrot_gemm_dot4.hip",
+            "csrc/unsupported_wmma.hip",
+            "csrc/comfy_kitchen/sage_attention/sage_attn_gfx103x.hip",
+            "csrc/image_rdna2.hip",
+        ]
     );
-    let wmma = arch_sources("gfx1100");
+    assert_eq!(arch_sources("gfx1030", false), &dot4[..2]);
+    let wmma = arch_sources("gfx1100", false);
+    assert_eq!(wmma, arch_sources("gfx1100", true));
     assert!(wmma.contains(&"csrc/convrot_gemm_wmma.hip"));
     assert!(wmma.contains(&"csrc/convrot_gemm_lds.hip"));
     assert!(wmma.contains(&"csrc/video_gemm.hip"));
