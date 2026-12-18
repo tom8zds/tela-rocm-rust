@@ -2,11 +2,12 @@
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
-A from-scratch **Rust + HIP** inference pipeline for MiniMax‑H3 images and video with generated stereo audio, targeting
-**Radeon RX 7900 GRE (gfx1100) on Windows / ROCm 10.2**.
+A **Rust + HIP** inference pipeline for MiniMax‑H3 with two supported AMD targets.
 
-This development worktree also carries **experimental Linux RX 6900 XT (gfx1030)** support for H3 image inference. It is separate from the public release target; gfx1100-specific WMMA, Comfy Kitchen and fast-video paths remain gated to gfx1100.
-
+| System and GPU | Supported workload |
+|---|---|
+| Windows 11 x64, ROCm 10.2, Radeon RX 7900 GRE 16 GB (`gfx1100`) | H3 images and video with generated stereo audio |
+| Linux, ROCm/HIP, Radeon RX 6900 XT 16 GB (`gfx1030`) | [H3 text-to-image with `tela-image`](docs/gfx1030.md) |
 
 It was written from scratch against the MiniMax‑H3 algorithm and validated
 numerically against a local reference implementation and ComfyUI. The local
@@ -15,10 +16,10 @@ distributions** and is not relicensed by this project.
 
 ## Public release notes
 
-- **Hardware / ROCm scope.** Tested on Windows 11 x64 with an AMD Radeon
-  RX 7900 GRE (gfx1100, 16 GB) under ROCm 10.2 / HIP. Other gfx1100 cards and
-  Linux may work but are not validated here; NVIDIA/CUDA and other architectures
-  are not supported by this repository.
+- **Hardware scope.** The Linux target uses INT8 DOT4 and BF16 attention.
+  WMMA, Comfy Kitchen and the accelerated video paths require `gfx1100`.
+  Linux `gfx1030` support covers text-to-image only. Other cards and OS/GPU
+  combinations are unverified. NVIDIA/CUDA is unsupported.
 - **Model weights are not bundled.** Obtain the MiniMax‑H3 checkpoints, Qwen
   text encoder/tokenizer, VAE weights and any optional LoRA/upscaler weights
   yourself from their upstream publishers, and comply with their licenses. Point
@@ -33,7 +34,9 @@ distributions** and is not relicensed by this project.
   results.
 - **Build and offline tests.** Build with `cargo build --release --locked` in
   `tela-hip`. CPU tests can run offline:
-  `cargo test --offline --locked -p tela-core --lib`. Integration tests that
+  `cargo test --offline --locked --manifest-path tela-core/Cargo.toml --lib` from
+  the repository root. Generate the public ConvRot fixture once with
+  `python3 tools/make_convrot_fixture.py` (NumPy). Other integration tests that
   read numerical fixtures under `reference/fixtures/` require those local
   fixtures (not part of the public export); GPU tests need `TELA_GPU=1`, the
   ROCm SDK and model paths.
@@ -284,7 +287,28 @@ docs/             model/format notes and the GPU bring‑up log
 
 ## Running
 
-Requires the ROCm 10.2 SDK (`HIP_PATH`), an RX 7900 GRE, and the model files:
+### Linux RX 6900 XT
+
+From the repository root, point `HIP_PATH` at the ROCm installation. Set
+`HIP_HEADERS` to the directory containing `include/hip` if installed separately.
+Linux builds default to `gfx1030`. To select it explicitly, export
+`HIP_OFFLOAD_ARCH=gfx1030`. Cargo rebuilds the HIP kernels when this changes.
+
+```bash
+export HIP_PATH=/opt/rocm
+export LD_LIBRARY_PATH="$HIP_PATH/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+cargo build --release --locked --manifest-path tela-hip/Cargo.toml --bin tela-image
+# Run separately on an idle RX 6900 XT (HIP device 0). Requires Python 3 and NumPy.
+tools/check-rdna2.sh
+```
+
+Set `TELA_TOKENIZER` to an external Qwen tokenizer directory containing `vocab.json`
+and `merges.txt`. The [RX 6900 XT guide](docs/gfx1030.md) lists the three required
+checkpoints and gives a reproducible two-request session for each image size.
+
+### Windows RX 7900 GRE
+
+Windows defaults to `gfx1100`. Use the ROCm 10.2 SDK (`HIP_PATH`) and the model files.
 
 ```
 TELA_IMAGE_DIT=<minimax_h3_image_pruned_w4a8.safetensors> \
@@ -297,7 +321,7 @@ cargo run --release --bin tela-image -- \
 
 Tests: `cargo nextest run --release` in `tela-core` (always) and `tela-hip`
 (GPU tests need `TELA_GPU=1` plus the model paths above). Offline CPU checks:
-`cargo test --offline --locked -p tela-core --lib`. Tests that read
+`cargo test --offline --locked --lib` in `tela-core`. Tests that read
 `reference/fixtures/` are skipped or need locally generated fixtures when that
 directory is absent from a public export.
 

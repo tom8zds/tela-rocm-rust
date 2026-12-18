@@ -2,18 +2,21 @@
 
 [English](README.md) | **简体中文**
 
-面向 **Windows / ROCm 10.2**、**Radeon RX 7900 GRE（gfx1100，16 GB）** 的
-MiniMax‑H3 图像与视频推理管线，使用 **Rust + HIP** 从零实现，可生成带立体声的
-音视频成片。
+使用 **Rust + HIP** 实现的 MiniMax‑H3 推理引擎，正式支持以下两种 AMD 配置。
+
+| 系统与显卡 | 支持范围 |
+|---|---|
+| Windows 11 x64、ROCm 10.2、Radeon RX 7900 GRE 16 GB（`gfx1100`） | H3 图像与带立体声的视频生成 |
+| Linux、ROCm/HIP、Radeon RX 6900 XT 16 GB（`gfx1030`） | [`tela-image` H3 文生图](docs/gfx1030.md) |
 
 本实现依据 MiniMax‑H3 算法独立编写，并在本地数值对照参考实现与 ComfyUI 验证。
 本地上游参考快照（`reference/`）**不包含在公开分发中**，也不由本项目重新许可。
 
 ## 公开说明
 
-- **硬件 / ROCm 范围**：在 Windows 11 x64 + AMD Radeon RX 7900 GRE（gfx1100，
-  16 GB）+ ROCm 10.2 / HIP 上测试。其他 gfx1100 显卡与 Linux 可能可用但未经
-  充分验证；本仓库不支持 NVIDIA/CUDA 及其他架构。
+- Linux `gfx1030` 使用 INT8 DOT4 和 BF16 注意力，目前只支持文生图。
+  WMMA、Comfy Kitchen 和视频加速路径仍限 `gfx1100`。其他显卡及系统组合未经验证，
+  本仓库不支持 NVIDIA/CUDA。
 - **不随仓库分发模型权重**：MiniMax‑H3 检查点、Qwen 文本编码器/分词器、VAE
   权重以及可选 LoRA/超分权重需自行从上游获取并遵守各自许可。通过
   `TELA_MODELS` / `TELA_TOKENIZER` 或命令行参数指定路径即可。
@@ -74,8 +77,26 @@ Linux 上以 gfx1100 交叉构建设置执行的离线主机测试：
 
 ## 构建
 
-需要 ROCm 10.2 SDK（`HIP_PATH`）、Rust 工具链及带 `libx264`/AAC 的 FFmpeg。
-Windows 下可先加载仓库脚本：
+### Linux RX 6900 XT
+
+Linux 默认编译 `gfx1030`，也可显式设置 `HIP_OFFLOAD_ARCH=gfx1030`。在仓库根目录
+配置 ROCm。若头文件分开安装，另将 `HIP_HEADERS` 指向含 `include/hip` 的目录。
+
+```bash
+export HIP_PATH=/opt/rocm
+export LD_LIBRARY_PATH="$HIP_PATH/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+cargo build --release --locked --manifest-path tela-hip/Cargo.toml --bin tela-image
+# 仅在空闲的 HIP 设备 0 上单独运行，需要 Python 3 和 NumPy
+tools/check-rdna2.sh
+```
+
+将 `TELA_TOKENIZER` 指向外部 Qwen 分词器目录，内含 `vocab.json` 和 `merges.txt`。
+权重配置与分辨率复跑示例见 [RX 6900 XT 文生图指南](docs/gfx1030.md)。
+
+### Windows RX 7900 GRE
+
+Windows 默认编译 `gfx1100`，需要 ROCm 10.2 SDK（`HIP_PATH`）和 Rust 工具链。
+视频功能另需带 `libx264`/AAC 的 FFmpeg。可先加载仓库脚本。
 
 ```powershell
 . .\rocm-env.ps1
@@ -169,7 +190,8 @@ PATH="$PATH:<ffmpeg-bin>:<ffprobe-bin>" cargo test --offline --locked --bin tela
 ```
 
 - GPU 设备测试默认 `#[ignore]`，需设置 `TELA_GPU=1` 及模型路径后显式运行。
-- 依赖 `reference/fixtures/` 的测试在公开导出中会跳过或需要本地生成夹具；
+- 在仓库根目录运行一次 `python3 tools/make_convrot_fixture.py` 即可生成 ConvRot
+  夹具，需要 NumPy。其他依赖 `reference/fixtures/` 的测试仍会跳过或需要额外夹具，
   详见 [引擎架构与验证](docs/引擎架构与验证.md)。
 - 诊断：`TELA_BLOCK_TRACE=1` 输出逐阶段块计时；`TELA_VIDEO_PROFILE=1`
   输出结构化视频分段计时 JSON。
