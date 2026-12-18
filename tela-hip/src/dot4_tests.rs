@@ -24,6 +24,31 @@ fn image_dispatch() {
     let kernels = dev_block::DitKernels::for_image();
     assert_eq!(kernels.gemm, GemmKernel::Dot4);
     assert!(!kernels.fused_projection);
+    assert_eq!(kernels.attention, dev_block::Attention::Bf16);
+    assert_eq!(kernels.gemm.projection_rows(65), 65);
+}
+
+#[test]
+fn explicit_wmma_diagnostics_fail_before_hip() {
+    for kernel in [
+        GemmKernel::Wmma,
+        GemmKernel::Lds,
+        GemmKernel::Register,
+        GemmKernel::Pipeline,
+    ] {
+        let error = kernel.check_supported().unwrap_err();
+        assert!(error.contains("WMMA") && error.contains("gfx1030"));
+        assert_eq!(
+            convrot_gemm_i8_with(&[], &[], 1, 1, 1, kernel),
+            Err(error.clone())
+        );
+        assert_eq!(
+            bench_convrot_gemm_i8(&[], &[], 1, 1, 1, kernel, 1),
+            Err(error)
+        );
+    }
+    assert!(GemmKernel::Dot4.check_supported().is_ok());
+    assert!(GemmKernel::Naive.check_supported().is_ok());
 }
 
 #[test]

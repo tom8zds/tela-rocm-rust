@@ -245,8 +245,37 @@ fn image_pacing() {
     }
 }
 
+#[cfg(tela_gfx1030)]
+fn check_image_flags(enabled: impl Fn(&str) -> bool) -> Result<(), String> {
+    for name in [
+        "TELA_PIPELINE_GEMM",
+        "TELA_REG_GEMM",
+        "TELA_IMAGE_FUSED_GEMM",
+        "TELA_IMAGE_WMMA_ATTN",
+        "TELA_INT8_ATTN",
+    ] {
+        if enabled(name) {
+            return Err(format!(
+                "{name}=1 requires gfx1100. Unset it for gfx1030 DOT4 and BF16 attention."
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(tela_gfx1030)]
+#[test]
+fn gfx1030_rejects_explicit_wmma_flags() {
+    assert!(check_image_flags(|_| false).is_ok());
+    for flag in ["TELA_PIPELINE_GEMM", "TELA_IMAGE_WMMA_ATTN", "TELA_REG_GEMM"] {
+        assert!(check_image_flags(|key| key == flag).unwrap_err().contains(flag));
+    }
+}
+
 fn generate(state: &mut Session, req: &ImageRequest, profile: &mut profile::Profile, pictures: &[Vec<u8>],
             canvas_input: Option<&canvas::Input>,features:Option<&str>) -> session::Result<Image> {
+    #[cfg(tela_gfx1030)]
+    check_image_flags(|key| std::env::var(key).as_deref() == Ok("1"))?;
     let duty = match std::env::var("TELA_IMAGE_DUTY_PERCENT") {
         Ok(value) => image_duty_percent(&value)?,
         Err(std::env::VarError::NotPresent) => 100,

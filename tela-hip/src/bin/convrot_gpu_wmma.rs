@@ -34,6 +34,7 @@ fn pseudo_random_i8(len: usize, seed: u32) -> Vec<i8> {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    GemmKernel::Wmma.check_supported()?;
     let path = fixture_path();
     let st = SafeTensors::open(&path).map_err(|e| {
         format!(

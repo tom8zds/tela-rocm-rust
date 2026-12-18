@@ -294,6 +294,17 @@ pub enum GemmKernel {
 type GemmFn = unsafe extern "C" fn(*const c_void, *const c_void, *mut c_void, c_int, c_int, c_int) -> c_int;
 
 impl GemmKernel {
+    /// Validate an explicit diagnostic before allocating buffers or launching HIP.
+    pub fn check_supported(self) -> Result<(), String> {
+        #[cfg(tela_gfx1030)]
+        if !matches!(self, Self::Naive | Self::Dot4) {
+            return Err(format!(
+                "{self:?} requires WMMA, unsupported on gfx1030. Use Dot4 or Naive."
+            ));
+        }
+        Ok(())
+    }
+
     // Apply only to model defaults. Explicit kernel diagnostics must keep
     // their original entry points and report unsupported WMMA on RDNA2.
     fn native(self) -> Self {
@@ -338,6 +349,7 @@ pub fn convrot_gemm_i8_with(
     k: usize,
     kernel: GemmKernel,
 ) -> Result<Vec<i32>, String> {
+    kernel.check_supported()?;
     if q.len() != m * k {
         return Err(format!("q must be [{m}, {k}], got {} elements", q.len()));
     }
@@ -387,6 +399,7 @@ pub fn bench_convrot_gemm_i8(
     kernel: GemmKernel,
     iters: usize,
 ) -> Result<(f64, f64), String> {
+    kernel.check_supported()?;
     if q.len() != m * k || codes.len() != n * k {
         return Err("shape mismatch".to_string());
     }
