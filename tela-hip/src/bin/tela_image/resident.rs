@@ -145,6 +145,25 @@ pub(super) fn run() -> Result<()> {
 mod tests {
     use super::*;
     #[test]
+    fn image_attention_does_not_stick_to_the_resident_model() -> Result<()> {
+        let parse = |mode| arguments(&json!({"args":["--prompt","x","--quant",mode,"-o","x.png"]}));
+        let ck = parse("attn=ck-rdna2");
+        if cfg!(all(tela_gfx1030, target_os = "linux")) {
+            let (startup, req) = ck?;
+            assert!(startup.is_empty());
+            assert_eq!(req.image.attention.unwrap().name(), "ck-rdna2");
+        } else {
+            assert!(ck.is_err());
+        }
+        assert!(parse("attn=auto")?.1.image.attention.is_none());
+        assert_eq!(
+            parse("attn=bf16")?.1.image.attention.unwrap().name(),
+            "bf16"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn studio_requests_are_independent() {
         let a = arguments(&json!({"args":["--prompt","第一张图","--size","512x768","--ref","x:0.92mp","--ref","y:0.92mp","--canvas","a.png","--mask","m.png:invert","-o","a.png"]})).unwrap();
         let b = arguments(&json!({"args":["--prompt","a cat","--size","768x512","-o","b.png"]}))

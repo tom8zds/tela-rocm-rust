@@ -51,13 +51,13 @@ fn pack(data: &[u16], is_q: bool) -> Packed {
     let t = data.len() / INNER;
     let group = if is_q { 32 } else { 16 };
     let factor = if is_q {
-        std::f32::consts::LOG2_E / (D as f64).sqrt() as f32
+        (1. / (D as f64).sqrt()) as f32 * std::f32::consts::LOG2_E
     } else {
         1.
     };
     let mut mean = vec![0.; INNER];
     if !is_q {
-        for row in data.chunks_exact(INNER) {
+        for row in data.as_chunks::<INNER>().0 {
             for (m, &k) in mean.iter_mut().zip(row) {
                 *m += bf(k) as f64;
             }
@@ -81,8 +81,9 @@ fn pack(data: &[u16], is_q: bool) -> Packed {
             }
             for r in rows {
                 scales[r * HEADS + h] = peak / 127.;
-                for i in index(r)..index(r) + D {
-                    codes[i] = (at(i) * ((127. / peak) * factor))
+                let offset = index(r);
+                for (d, code) in codes[offset..offset + D].iter_mut().enumerate() {
+                    *code = (at(offset + d) * ((127. / peak) * factor))
                         .round()
                         .clamp(-128., 127.) as i8;
                 }
@@ -97,7 +98,7 @@ fn pack(data: &[u16], is_q: bool) -> Packed {
 fn exact(x: &Inputs, row: usize, h: usize) -> [f64; D] {
     let base = (row * HEADS + h) * D;
     let mut scores = Vec::new();
-    for k in x.k.chunks_exact(INNER) {
+    for k in x.k.as_chunks::<INNER>().0 {
         let mut dot = 0.;
         for d in 0..D {
             dot += bf(x.q[base + d]) as f64 * bf(k[h * D + d]) as f64;
@@ -107,7 +108,7 @@ fn exact(x: &Inputs, row: usize, h: usize) -> [f64; D] {
     let max = scores.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     let mut sum = 0.;
     let mut out = [0.; D];
-    for (score, v) in scores.into_iter().zip(x.v.chunks_exact(INNER)) {
+    for (score, v) in scores.into_iter().zip(x.v.as_chunks::<INNER>().0) {
         let p = (score - max).exp();
         sum += p;
         for d in 0..D {
@@ -287,6 +288,51 @@ mod device {
         }
         same.check(&format!("t={t} vs same"), true);
         approx.check(&format!("t={t} vs fp64"), false);
+        Ok(())
+    }
+
+    // Keep this dispatch test separate from the device BF16 comparison so its
+    // HIP shader trace must contain only the CK prepare, Q, K and PV launches.
+    #[test]
+    #[ignore = "requires idle Linux gfx1030 device 0"]
+    fn image_dispatch() -> Result<(), String> {
+        use crate::dev_block::{Attention, DevBlockScratch, ImagePlan};
+        crate::select_device(0)?;
+        let rows = 1025;
+        let mode = Attention::KitchenRdna2;
+        let x = fixture(rows);
+        let q = pack(&x.q, true);
+        let k = pack(&x.k, false);
+        let mut err = Error::default();
+        for compact in [false, true] {
+            let mut plan = ImagePlan::new(rows, compact)?;
+            if compact {
+                plan = plan.chunk("64")?;
+            }
+            let mut s = DevBlockScratch::for_image(plan.for_attention(mode))?;
+            s.kernels.attention = mode;
+            s.q.write_slice(0, &x.q)?;
+            s.k.write_slice(0, &x.k)?;
+            s.v.write_slice(0, &x.v)?;
+            s.attend()?;
+            let mut y = vec![0u16; x.q.len()];
+            s.attn.as_ref().unwrap().download(&mut y)?;
+            for r in [0, rows - 1] {
+                for h in 0..HEADS {
+                    let reference = quantized(&q, &k, &x.v, r, h);
+                    for d in 0..D {
+                        err.add(bf(y[(r * HEADS + h) * D + d]) as f64, reference[d]);
+                    }
+                }
+            }
+        }
+        err.check("H3 dispatch vs same", true);
+        let mut wrong = DevBlockScratch::new(1)?;
+        wrong.kernels.attention = mode;
+        assert!(wrong.attend().unwrap_err().contains("workspace"));
+        let mut video = DevBlockScratch::video(64)?;
+        video.kernels.attention = mode;
+        assert!(video.attend().unwrap_err().contains("workspace"));
         Ok(())
     }
 
