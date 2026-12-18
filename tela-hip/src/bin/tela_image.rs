@@ -227,7 +227,10 @@ fn render(state: &mut Session, req: &LocalRequest, wall: Instant) -> session::Re
 // Optional wall-time pacing for image blocks and decode tiles. The device
 // can still draw full power while a kernel runs. No extra fences by default.
 fn image_duty_percent(value: &str) -> Result<u32, &'static str> {
-    value.parse::<u32>().ok().filter(|p| (1..=100).contains(p))
+    value
+        .parse::<u32>()
+        .ok()
+        .filter(|p| (1..=100).contains(p))
         .ok_or("TELA_IMAGE_DUTY_PERCENT expects an integer from 1 to 100")
 }
 
@@ -237,7 +240,10 @@ fn image_pause(elapsed: Duration, percent: u32) -> Duration {
 
 #[test]
 fn image_pacing() {
-    assert_eq!(image_pause(Duration::from_millis(400), 40), Duration::from_millis(600));
+    assert_eq!(
+        image_pause(Duration::from_millis(400), 40),
+        Duration::from_millis(600)
+    );
     assert_eq!(image_pause(Duration::from_secs(1), 100), Duration::ZERO);
     assert_eq!(image_duty_percent("40"), Ok(40));
     for bad in ["", "0", "-1", "101", "40%"] {
@@ -274,7 +280,9 @@ fn gfx1030_rejects_explicit_wmma_flags() {
         "TELA_INT8_ATTN",
         "TELA_IMAGE_FUSED_GEMM",
     ] {
-        assert!(check_image_flags(|key| key == flag).unwrap_err().contains(flag));
+        assert!(check_image_flags(|key| key == flag)
+            .unwrap_err()
+            .contains(flag));
     }
 }
 
@@ -288,7 +296,9 @@ fn generate(state: &mut Session, req: &ImageRequest, profile: &mut profile::Prof
         Err(e) => return Err(e.into()),
     };
     if duty < 100 {
-        log(format!("Image pacing enabled: DiT and VAE duty target {duty}%"));
+        log(format!(
+            "Image pacing enabled: DiT and VAE duty target {duty}%"
+        ));
         profile.record("image_duty_percent", || serde_json::json!(duty));
     }
     let wall=profile.wall;

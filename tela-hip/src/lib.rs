@@ -99,7 +99,10 @@ unsafe fn hipMemcpy(dst: *mut c_void, src: *const c_void, bytes: usize, kind: Hi
 /// HIP device ordinals are per-thread. Call on the thread owning the render session.
 pub fn select_device(device:i32)->Result<(),String>{
     #[cfg(tela_gfx1030)]
-    if !visible_devices()?.iter().any(|gpu| gpu.ordinal == device && gpu.arch == "gfx1030") {
+    if !visible_devices()?
+        .iter()
+        .any(|gpu| gpu.ordinal == device && gpu.arch == "gfx1030")
+    {
         return Err("selected HIP device must be gfx1030 for this build".into());
     }
     let rc=unsafe {hipSetDevice(device)};
@@ -309,9 +312,17 @@ impl GemmKernel {
     // their original entry points and report unsupported WMMA on RDNA2.
     fn native(self) -> Self {
         #[cfg(tela_gfx1030)]
-        { if self == Self::Naive { self } else { Self::Dot4 } }
+        {
+            if self == Self::Naive {
+                self
+            } else {
+                Self::Dot4
+            }
+        }
         #[cfg(not(tela_gfx1030))]
-        { self }
+        {
+            self
+        }
     }
 
     // DOT4 masks both edge tiles. Preserve the original image workspace and
@@ -732,7 +743,11 @@ fn text_gemm(m: usize, k: usize, default: GemmKernel) -> (GemmFn, usize) {
     if !cfg!(tela_gfx1030) && !k.is_multiple_of(16) {
         return (GemmKernel::Naive.launcher(), m);
     }
-    let rows = if kernel == GemmKernel::Wmma { kernel.projection_rows(m) } else { m };
+    let rows = if kernel == GemmKernel::Wmma {
+        kernel.projection_rows(m)
+    } else {
+        m
+    };
     (kernel.launcher(), rows)
 }
 
@@ -751,8 +766,14 @@ pub fn gemm_i8(weights: &GpuConvRotWeights, q: &[i8], m: usize) -> Result<Vec<i3
     };
     let d_acc = DeviceBuffer::new(rows * weights.n * std::mem::size_of::<i32>())?;
     let rc = unsafe {
-        launch(d_q.ptr, weights.codes.ptr, d_acc.ptr, rows as c_int,
-               weights.n as c_int, weights.k as c_int)
+        launch(
+            d_q.ptr,
+            weights.codes.ptr,
+            d_acc.ptr,
+            rows as c_int,
+            weights.n as c_int,
+            weights.k as c_int,
+        )
     };
     if rc != 0 {
         return Err(hip_error(rc));
@@ -901,12 +922,26 @@ impl GpuConvRotWeights {
             if self.plain {
                 // The host uploaded FP32. The BF16 quantizer is only for
                 // device-resident DiT inputs.
-                hip_quantize_rows_plain(st.ptr(0).cast(), st.ptr(2), st.ptr(3),
-                                        m as c_int, self.k as c_int)
+                hip_quantize_rows_plain(
+                    st.ptr(0).cast(),
+                    st.ptr(2),
+                    st.ptr(3),
+                    m as c_int,
+                    self.k as c_int,
+                )
             } else {
-                let h = st.h.as_ref().map_or(std::ptr::null(), |h| h.ptr as *const f64);
-                hip_convrot_prepare(st.ptr(0).cast(), h, st.ptr(1).cast(),
-                                    m as c_int, self.k as c_int, st.ptr(2), st.ptr(3).cast())
+                let h =
+                    st.h.as_ref()
+                        .map_or(std::ptr::null(), |h| h.ptr as *const f64);
+                hip_convrot_prepare(
+                    st.ptr(0).cast(),
+                    h,
+                    st.ptr(1).cast(),
+                    m as c_int,
+                    self.k as c_int,
+                    st.ptr(2),
+                    st.ptr(3).cast(),
+                )
             }
         };
         if rc != 0 {

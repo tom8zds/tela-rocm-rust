@@ -209,7 +209,8 @@ impl DitKernels {
     }
 
     fn from_env(optimized: bool) -> Self {
-        let mut kernels = Self::resolve(optimized, |name| std::env::var(name).ok().map(|v| v == "1"));
+        let mut kernels =
+            Self::resolve(optimized, |name| std::env::var(name).ok().map(|v| v == "1"));
         kernels.gemm = kernels.gemm.native();
         kernels
     }
@@ -861,8 +862,11 @@ fn gemm(
     // Both kernels use the default stream; no pointer aliases a live input.
     let acc = acc.unwrap_or(xr);
     let active = kernels.gemm.projection_rows(rows);
-    if acc.bytes < active * w.n * F32 || out.bytes < active * w.n * BF16
-        || q.bytes < active * w.k || sx.bytes < active * F32 {
+    if acc.bytes < active * w.n * F32
+        || out.bytes < active * w.n * BF16
+        || q.bytes < active * w.k
+        || sx.bytes < active * F32
+    {
         return Err("short image projection workspace".into());
     }
     unsafe {
