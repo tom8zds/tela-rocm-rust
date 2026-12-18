@@ -1872,9 +1872,14 @@ mod tests {
         assert_eq!(job("--steps 15")?.preset, Preset::Default);
         let file = tela_hip::video_lora::LIGHTX_NAMES[0];
         let fast = format!("--video-preset lightx-fast --lora {file}");
-        let j = job(&fast)?;
-        assert_eq!(j.opt.attention, VideoAttention::KitchenSolTiled);
-        assert_eq!(j.opt.steps, 8);
+        if env!("TELA_COMPILED_ARCH") == "gfx1100" {
+            let j = job(&fast)?;
+            assert_eq!(j.opt.attention, VideoAttention::KitchenSolTiled);
+            assert_eq!(j.opt.steps, 8);
+        } else {
+            let err = job(&fast).err().unwrap().to_string();
+            assert!(err.contains("fast H3 presets require gfx1100"), "{err}");
+        }
         for bad in [
             "--steps 8",
             "--shift 6/3",
@@ -2468,7 +2473,12 @@ mod tests {
             tela_hip::video_lora::PIKA_NAME
         );
         let err = job(&with_models(&pika)).err().unwrap().to_string();
-        assert!(err.contains("does not support Pika LCM sampling"), "{err}");
+        let expected = if env!("TELA_COMPILED_ARCH") == "gfx1100" {
+            "does not support Pika LCM sampling"
+        } else {
+            "video BF16 branch requires gfx1100"
+        };
+        assert!(err.contains(expected), "{err}");
         Ok(())
     }
 
