@@ -152,6 +152,10 @@ impl Options {
         })
     }
     pub fn validate(self, canvas: bool) -> Result<ImageRequest> {
+        #[cfg(tela_gfx1030)]
+        if !matches!(self.attention, None | Some(Attention::Bf16)) {
+            return Err("gfx1030 requires BF16 attention. Remove --int8-attention.".into());
+        }
         let noise = Noise::from_parts(&self.noise, self.seed)?;
         let mut schedule = Schedule::new(self.steps, self.forecast)?;
         schedule.solver = match self.solver.as_str() {
@@ -314,6 +318,16 @@ mod tests {
         assert_eq!(req.refs, ["a", "b"]);
         assert!(req.mask.unwrap().1.invert);
         assert_eq!(req.image.schedule.steps(), 3);
+    }
+    #[test]
+    fn native_int8_attention_requires_gfx1100() {
+        let request = cli("--int8-attention");
+        if cfg!(tela_gfx1030) {
+            let error = request.err().unwrap().to_string();
+            assert!(error.contains("gfx1030") && error.contains("BF16"));
+        } else {
+            assert_eq!(request.unwrap().image.attention, Some(Attention::Int8));
+        }
     }
     #[test]
     fn invalid_requests_fail_without_files_or_gpu() {

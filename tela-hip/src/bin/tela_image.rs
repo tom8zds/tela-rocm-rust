@@ -267,7 +267,13 @@ fn check_image_flags(enabled: impl Fn(&str) -> bool) -> Result<(), String> {
 #[test]
 fn gfx1030_rejects_explicit_wmma_flags() {
     assert!(check_image_flags(|_| false).is_ok());
-    for flag in ["TELA_PIPELINE_GEMM", "TELA_IMAGE_WMMA_ATTN", "TELA_REG_GEMM"] {
+    for flag in [
+        "TELA_PIPELINE_GEMM",
+        "TELA_IMAGE_WMMA_ATTN",
+        "TELA_REG_GEMM",
+        "TELA_INT8_ATTN",
+        "TELA_IMAGE_FUSED_GEMM",
+    ] {
         assert!(check_image_flags(|key| key == flag).unwrap_err().contains(flag));
     }
 }
