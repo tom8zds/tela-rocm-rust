@@ -60,8 +60,14 @@ extern "C" {
     fn hip_convrot_gemm_i8(q: *const c_void, codes: *const c_void, acc: *mut c_void, m: c_int,
                            n: c_int, k: c_int) -> c_int;
     #[cfg(tela_gfx1030)]
-    fn hip_convrot_gemm_i8_dot4(q: *const c_void, codes: *const c_void, acc: *mut c_void,
-                               m: c_int, n: c_int, k: c_int) -> c_int;
+    fn hip_convrot_gemm_i8_dot4(
+        q: *const c_void,
+        codes: *const c_void,
+        acc: *mut c_void,
+        m: c_int,
+        n: c_int,
+        k: c_int,
+    ) -> c_int;
     fn hip_convrot_gemm_i8_wmma(q: *const c_void, codes: *const c_void, acc: *mut c_void,
                                 m: c_int, n: c_int, k: c_int) -> c_int;
     fn hip_convrot_gemm_i8_pipeline(q: *const c_void, codes: *const c_void, acc: *mut c_void,
@@ -81,8 +87,13 @@ extern "C" {
     fn hip_w4a8_to_i8(packed: *const c_void, codebook: *const c_void, s_channel: *const c_void,
                       s_rel: *const c_void, out: *mut c_void, out_scale: *mut c_void, n: c_int,
                       k: c_int, group: c_int, num_groups: c_int) -> c_int;
-    fn hip_quantize_rows_plain(x: *const f32, q: *mut c_void, sx: *mut c_void,
-                               m: c_int, k: c_int) -> c_int;
+    fn hip_quantize_rows_plain(
+        x: *const f32,
+        q: *mut c_void,
+        sx: *mut c_void,
+        m: c_int,
+        k: c_int,
+    ) -> c_int;
     fn hip_quantize_rows_plain_bf16(x: *const c_void, q: *mut c_void, sx: *mut c_void,
                                     m: c_int, k: c_int) -> c_int;
     fn hipHostFree(ptr: *mut c_void) -> c_int;
