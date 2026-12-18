@@ -725,11 +725,11 @@ impl PackedW4a8 {
 // The small-M kernel loads complete dwords. A tail shorter than four
 // bytes must go to a predicated kernel, even for a single prompt token.
 fn text_gemm(m: usize, k: usize, default: GemmKernel) -> (GemmFn, usize) {
-    if m <= 8 && k % 4 == 0 {
+    if m <= 8 && k.is_multiple_of(4) {
         return (hip_gemm_i8_small_m, m);
     }
     let kernel = default.native();
-    if !cfg!(tela_gfx1030) && k % 16 != 0 {
+    if !cfg!(tela_gfx1030) && !k.is_multiple_of(16) {
         return (GemmKernel::Naive.launcher(), m);
     }
     let rows = if kernel == GemmKernel::Wmma { kernel.projection_rows(m) } else { m };
