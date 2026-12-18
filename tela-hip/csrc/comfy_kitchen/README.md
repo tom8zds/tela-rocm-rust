@@ -70,3 +70,29 @@ Local adaptations for H3 on gfx1100 are listed below.
   separate, original plans. Dense D128 CK uses the `kv` layout at this setting.
 - `../video_kitchen.hip` owns the local C ABI, plan checks and exception handling.
   Include LICENSE and NOTICE with binaries containing these kernels.
+
+## RDNA2 image attention
+
+`mma_gfx103x.h` and `sage_attention/sage_attn_gfx103x.{h,hip}` come from
+[LuXuxue/comfy-kitchen-igpu](https://github.com/LuXuxue/comfy-kitchen-igpu/tree/ebbcedbda64119b05255eb0518b0cd309390d348/comfy_kitchen/backends/hip),
+community PR Comfy-Org/comfy-kitchen#206, commit `ebbcedbda64119b05255eb0518b0cd309390d348`.
+These files are separate from the v0.2.41 sources. All three carry Apache-2.0
+SPDX notices from the SageAttention team and Comfy Org. The fork's root
+LICENSE and NOTICE are byte-identical to the files here. Include both with binaries.
+
+Original SHA-256 values before local changes
+
+```
+fa5282bb9c23d7b6e1a5739767f05452288c5946bf11a4ca072102a041325cde  mma_gfx103x.h
+ee307cfa8f0f99d6a936f167cb895affc78714457723729e513364711d50d305  sage_attention/sage_attn_gfx103x.h
+8af011da9c1fca714d84a10b842c79c3f2895c09e827e67164fd4becf6ec5aec  sage_attention/sage_attn_gfx103x.hip
+cd1c9ea1573c9047e9b5a3676ecc1c8f755e56f249ac1ebd8b5ceda7899037da  LICENSE
+35c43127ad3acbd6bc94ff63c56684a7c26eedf07795e596c8105a0476dae2ea  NOTICE
+```
+
+Tela specializes the HIP launchers and tile for unmasked noncausal D128,
+BF16 input/output and prepacked Q/K at every length. V uses the same sequence
+and head stride conventions as Q/K. The PV dot builtin's clamp flag is disabled
+because `v_dot2_f32_f16 ... clamp` clips signed partial sums to [0,1].
+The device build rejects a mismatched architecture. `../image_rdna2.hip` owns
+the C ABI, K centering, V conversion, validation and workspace layout.

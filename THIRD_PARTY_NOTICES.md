@@ -148,7 +148,7 @@ applicable copyright and license notices; consult each crate for its full text.
 
 ## 2. Native HIP/C++ sources
 
-- `tela-hip/csrc/comfy_kitchen/**`: HIP attention sources and headers from
+- `tela-hip/csrc/comfy_kitchen/**` except the three RDNA2 files below: HIP attention sources and headers from
   **Comfy Kitchen v0.2.41** (`cbc44a5b7cc3b8f910ef76ae5251c94971eb05d1`,
   `comfy_kitchen/backends/hip`). Upstream is Apache-2.0; its `LICENSE` and
   `NOTICE` are retained in `tela-hip/csrc/comfy_kitchen/`. The upstream NOTICE
@@ -157,6 +157,11 @@ applicable copyright and license notices; consult each crate for its full text.
   BSD-3-Clause; CUDA runtime EULA) that are not linked by this native HIP-only
   build. Local H3/gfx1100 adaptations are listed in
   `tela-hip/csrc/comfy_kitchen/README.md`.
+- `tela-hip/csrc/comfy_kitchen/mma_gfx103x.h` and
+  `tela-hip/csrc/comfy_kitchen/sage_attention/sage_attn_gfx103x.{h,hip}`
+  come from LuXuxue/comfy-kitchen-igpu `ebbcedbda64119b05255eb0518b0cd309390d348`
+  (community PR 206, Apache-2.0, SageAttention team and Comfy Org). The same
+  LICENSE and NOTICE apply. See the directory README for hashes and modifications.
 - `tela-hip/csrc/*.hip` outside `comfy_kitchen/`: project-authored kernels.
   Header review found no third-party copyright or SPDX notices; algorithm
   notes reference public model formats and the upstream engine for numerical
