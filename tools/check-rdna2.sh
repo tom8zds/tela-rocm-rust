@@ -18,8 +18,11 @@ clang="$HIP_PATH/lib/llvm/bin/clang++"
 flags=(-O3 -std=c++17 -x hip --offload-arch=gfx1030 --hip-path="$HIP_HEADERS" -I"$HIP_HEADERS/include")
 bitcode="$HIP_PATH/lib/llvm/amdgcn/bitcode"
 if [[ -d $bitcode ]]; then flags+=(--rocm-device-lib-path="$bitcode"); fi
-out=${RDNA2_OUT:-target/rdna2/bench}
-mkdir -p "$out"
+root=${RDNA2_OUT:-target/rdna2}
+mkdir -p "$root"
+out=$(mktemp -d "$root/run.XXXXXXXX")
+fixture="$out/convrot_small.safetensors"
+python3 tools/make_convrot_fixture.py --out "$fixture"
 "$clang" --version
 for name in tools/rdna2_bench.hip tela-hip/csrc/convrot_gemm_dot4.hip tela-hip/csrc/gemm_small_m.hip; do
     file=${name##*/}
@@ -35,7 +38,7 @@ done
 "$clang" "$out/rdna2_bench.o" -L"$HIP_PATH/lib" -lamdhip64 -o "$out/rdna2_bench"
 cargo_args=(--manifest-path tela-hip/Cargo.toml --release --locked)
 cargo test "${cargo_args[@]}" --lib dot4 -- --include-ignored --nocapture --test-threads=1
-cargo run "${cargo_args[@]}" --bin convrot-gpu-check
+cargo run "${cargo_args[@]}" --bin convrot-gpu-check -- "$fixture"
 TELA_GPU=1 cargo test "${cargo_args[@]}" --test small_m --test text_pipeline --test plain_quant --test w4a8 -- --test-threads=1
 if [[ $mode == bench ]]; then
     "$out/rdna2_bench" | tee "$out/results.txt"

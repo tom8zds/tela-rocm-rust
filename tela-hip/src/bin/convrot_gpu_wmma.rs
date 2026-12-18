@@ -17,9 +17,7 @@ use tela_hip::{bench_convrot_gemm_i8, convrot_gemm_i8_with, GemmKernel};
 fn fixture_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("..")
-        .join("reference")
-        .join("fixtures")
-        .join("convrot_small.safetensors")
+        .join("target/fixtures/convrot_small.safetensors")
 }
 
 /// Deterministic int8 data for the benchmark, without pulling in a RNG crate.

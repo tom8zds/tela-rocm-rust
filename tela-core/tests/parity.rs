@@ -1,6 +1,6 @@
 //! Parity test: Rust ConvRot INT8 against a fixture generated independently by numpy.
 //!
-//! The fixture (`reference/fixtures/convrot_small.safetensors`) is produced by
+//! The fixture (`target/fixtures/convrot_small.safetensors`) is produced by
 //! `tools/make_convrot_fixture.py`, which never imports torch and never touches the GPU.
 //! It carries the intermediates (`x_rot`, `q`, `sx`) so a failure points at the exact
 //! stage that diverged instead of only at the final matmul.
@@ -13,9 +13,7 @@ use tela_core::SafeTensors;
 fn fixture_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("..")
-        .join("reference")
-        .join("fixtures")
-        .join("convrot_small.safetensors")
+        .join("target/fixtures/convrot_small.safetensors")
 }
 
 #[test]

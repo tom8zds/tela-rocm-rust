@@ -18,13 +18,14 @@ use tela_hip::{convrot_gemm_i8_with, GemmKernel};
 fn fixture_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("..")
-        .join("reference")
-        .join("fixtures")
-        .join("convrot_small.safetensors")
+        .join("target/fixtures/convrot_small.safetensors")
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let path = fixture_path();
+    let path = std::env::args_os()
+        .nth(1)
+        .map(PathBuf::from)
+        .unwrap_or_else(fixture_path);
     let st = SafeTensors::open(&path).map_err(|e| {
         format!(
             "cannot open {}: {e}\nrun: python tools/make_convrot_fixture.py",
@@ -51,8 +52,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let kernel = GemmKernel::Dot4;
     #[cfg(not(tela_gfx1030))]
     let kernel = GemmKernel::Naive;
-    println!("running {kernel:?} HIP int8 GEMM on {} ...", env!("TELA_COMPILED_ARCH"));
+    println!(
+        "running {kernel:?} HIP int8 GEMM on {} ...",
+        env!("TELA_COMPILED_ARCH")
+    );
 
+    tela_hip::select_device(0)?;
     let t0 = std::time::Instant::now();
     let acc_gpu = convrot_gemm_i8_with(&q, &codes, m, n, k, kernel)?;
     println!("kernel ok in {:?}", t0.elapsed());
@@ -62,7 +67,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .zip(acc_np.iter())
         .filter(|(a, b)| a != b)
         .count();
-    println!("int32 accumulator mismatches: {mismatches} / {}", acc_gpu.len());
+    println!(
+        "int32 accumulator mismatches: {mismatches} / {}",
+        acc_gpu.len()
+    );
 
     // Rescale on the CPU in the reference order and compare the final output.
     let mut y = vec![0f32; m * n];
@@ -79,13 +87,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .zip(y_ref.iter())
         .map(|(a, b)| (a - b).abs())
         .fold(0.0f32, f32::max);
-    let bit_exact = y.iter().zip(y_ref.iter()).filter(|(a, b)| a == b).count();
+    let bit_exact = y
+        .iter()
+        .zip(y_ref.iter())
+        .filter(|(a, b)| a.to_bits() == b.to_bits())
+        .count();
     println!(
         "final output: max_abs_diff={max_abs:e}, bit_exact={bit_exact}/{}",
         y.len()
     );
 
-    if mismatches != 0 || max_abs != 0.0 {
+    if mismatches != 0 || acc_np.len() != m * n || y_ref.len() != m * n || bit_exact != m * n {
         return Err(format!(
             "M0 GPU parity FAILED: {mismatches} accumulator mismatches, max_abs_diff {max_abs:e}"
         )

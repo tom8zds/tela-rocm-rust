@@ -10,14 +10,13 @@ The maths mirrors tela-rocm/weights.py:
     acc         = q @ codes^T                                   as int32
     y           = acc * sx * scale + bias                       as float32
 
-Writes:
-    reference/fixtures/convrot_s.npy      (the safetensors-shaped fixture)
-    reference/fixtures/convrot_s.golden.npy
+Writes target/fixtures/convrot_small.safetensors or --out FILE (create only).
 
 The .safetensors file is written by hand: 8-byte LE header length, JSON header, raw data.
 """
 from __future__ import annotations
 
+import argparse
 import json
 import struct
 from pathlib import Path
@@ -25,7 +24,7 @@ from pathlib import Path
 import numpy as np
 
 GROUP = 256
-OUT = Path(__file__).resolve().parents[1] / "reference" / "fixtures"
+OUT = Path(__file__).resolve().parents[1] / "target" / "fixtures" / "convrot_small.safetensors"
 
 
 def hadamard256() -> np.ndarray:
@@ -69,7 +68,7 @@ def write_safetensors(path: Path, tensors: dict[str, tuple[str, np.ndarray]]) ->
     pad = (-len(hjson)) % 8
     hjson += b" " * pad
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "wb") as f:
+    with open(path, "xb") as f:
         f.write(struct.pack("<Q", len(hjson)))
         f.write(hjson)
         for b in blobs:
@@ -109,16 +108,21 @@ def build(m: int, n: int, k: int, seed: int) -> dict[str, tuple[str, np.ndarray]
 
 
 def main() -> None:
-    OUT.mkdir(parents=True, exist_ok=True)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", type=Path, default=OUT)
+    out = parser.parse_args().out
     m, n, k = 64, 128, 512
     tensors = build(m, n, k, seed=20261213)
-    write_safetensors(OUT / "convrot_small.safetensors", tensors)
+    try:
+        write_safetensors(out, tensors)
+    except FileExistsError:
+        parser.error(f"refusing to overwrite {out}, choose a new --out path")
     y = tensors["y"][1]
     print(f"fixture m={m} n={n} k={k}")
     print(f"golden shape={y.shape} dtype={y.dtype} "
           f"mean={y.mean():.6f} std={y.std():.6f} "
           f"min={y.min():.6f} max={y.max():.6f}")
-    print(f"wrote {OUT / 'convrot_small.safetensors'}")
+    print(f"wrote {out}")
 
 
 if __name__ == "__main__":
